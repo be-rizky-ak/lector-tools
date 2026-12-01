@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>LectorTools</AssemblyName>
+    <Product>Lector Tools</Product>
+    <Description>Offline desktop utility for church lector ministry coordinators</Description>
+    <Version>1.0.0</Version>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\LectorTools.Core\LectorTools.Core.csproj" />
+    <ProjectReference Include="..\LectorTools.Infrastructure\LectorTools.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>

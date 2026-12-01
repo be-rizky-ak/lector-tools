@@ -1,0 +1,126 @@
+# Data Format Specification
+
+Lector Tools imports monthly lector attendance records from **Excel (`.xlsx`)** workbooks and **UTF-8 CSV (`.csv`)** files, normalizes each slot into a canonical record, and preserves all free-text notes and unrecognized extra columns.
+
+---
+
+## 1. Normalized Slot Fields
+
+| Canonical Field | Type | Required | Normalized Representation & Purpose |
+|---|---|---|---|
+| `day` | `string` | **Yes** | Trimmed liturgical/calendar day name (e.g., `Sunday`, `Minggu`, `Sabtu`). |
+| `date` | `DateOnly` | **Yes** | Calendar date normalized to ISO `YYYY-MM-DD` (e.g., `2026-05-03`). |
+| `time` | `string` | **Yes** | 24-hour service start time normalized to `HH:mm` (e.g., `07:00`, `17:30`). |
+| `lector` | `string` | **Yes** | Assigned lector name or special group label (`EKA`, `KRISMA`, `EPJP`). |
+| `is_present` | `bool?` | Optional | Attendance indicator (`true`, `false`, or `null` when blank). Also supports single status codes `T`/`G`/`K` (see Section 3). |
+| `swap_with` | `string?` | Optional | Name of the incoming lector who swapped (`Tukar`) into this slot. |
+| `substitute` | `string?` | Optional | Name of the incoming lector who substituted (`Ganti`) for this slot. |
+| `empty_slot` | `string?` | Optional | Empty/unfilled slot marker (`K`, `Kosong`, `Yes`) or covering lector specification (`Maria`, `K: Maria`, `Kosong - Maria`). |
+| `covered_by` | `string?` | Optional | Optional dedicated helper column naming the lector who covered an empty slot. |
+| `notes` | `string?` | Optional | Free-text coordinator notes. **Always preserved completely unmodified** and **never** parsed to infer swaps, substitutes, or coverage. |
+| *Extra Columns* | `Dictionary<string, string>` | Optional | Any unrecognized columns in the source file are preserved verbatim in original column order and written to the `Source Data` export sheet. |
+
+---
+
+## 2. Flexible Header Mapping & Aliases
+
+Column order is **not** fixed. Header matching is case-insensitive and ignores extra spaces, underscores, hyphens, slashes, dots, and question marks (e.g., `"Swap With"`, `"swap_with"`, and `"SWAP-WITH?"` all map to `swap_with`).
+
+| Canonical Field | Accepted English & Indonesian Header Aliases |
+|---|---|
+| `day` | `day`, `hari`, `day_of_week`, `nama_hari`, `weekday` |
+| `date` | `date`, `tanggal`, `tgl`, `service_date`, `mass_date` |
+| `time` | `time`, `waktu`, `jam`, `pukul`, `service_time`, `mass_time`, `schedule_time` |
+| `lector` | `lector`, `lektor`, `nama`, `name`, `assigned_lector`, `nama_lektor`, `petugas` |
+| `is_present` | `is_present`, `present`, `hadir`, `kehadiran`, `attendance`, `status`, `status_kehadiran` |
+| `swap_with` | `swap_with`, `swap`, `tukar`, `tukar_dengan`, `swapped_with`, `tukar_jadwal` |
+| `substitute` | `substitute`, `sub`, `ganti`, `pengganti`, `digantikan`, `digantikan_oleh`, `substituted_by` |
+| `empty_slot` | `empty_slot`, `empty`, `kosong`, `unfilled`, `absen`, `alpa`, `slot_kosong` |
+| `covered_by` | `covered_by`, `penutup`, `cover`, `dicover_oleh`, `ditutup_oleh`, `covering_lector`, `pengisi_kosong` |
+| `notes` | `notes`, `note`, `catatan`, `keterangan`, `remarks`, `komentar` |
+
+> **Duplicate Mapped Headers**: Including two columns that map to the same canonical field (for example, both `Present` and `Hadir` in one sheet) produces an explicit `Row 1` header validation error so data is never silently ignored.
+
+---
+
+## 3. Accepted Cell Value Conventions
+
+### Dates (`date`)
+- Native Excel `Date` / `DateTime` cells and numeric Excel OADate serial cells.
+- ISO strings: `2026-05-03`, `2026/05/03`.
+- Day-first strings: `03-05-2026`, `03/05/2026`, `3/5/2026`.
+- Named months (English & Indonesian): `3 May 2026`, `03 Mei 2026`, `17 Agustus 2026`, `May 3, 2026`.
+- Invalid calendar dates (such as `2026-02-30`) produce a row-numbered validation error.
+
+### Times (`time`)
+- Native Excel `Time` / `TimeSpan` / `DateTime` cells and numeric fractional-day cells.
+- 24-hour text: `07:00`, `7:00`, `07.00`, `7.30`, `17:00:00`.
+- 12-hour text: `5:30 PM` (normalized to `17:30`).
+- Optional Indonesian regional suffixes: `07.30 WIB`, `18:00 WITA`, `09:00 WIT` (normalized to `07:30`, `18:00`, `09:00`).
+
+### Attendance (`is_present`) & Status Codes (`T` / `G` / `K`)
+- **Present (`true`)**: `true`, `1`, `yes`, `y`, `v`, `✓`, `✔`, `hadir`, `present` (case-insensitive).
+- **Not Present (`false`)**: `false`, `0`, `no`, `n`, `tidak`, `tidak hadir`, `absent`.
+- **Blank (`null`)**: Empty or whitespace cell.
+- **Single Status Codes in `is_present` / `status`**:
+  - `K` / `Kosong` / `Empty`: Marks the slot as **Empty/Unfilled** (`is_present = false`). Can be paired with a covering lector in `empty_slot` or `covered_by`.
+  - `T` / `Tukar` / `Swap`: Confirms **Swap** status (`is_present = false`), requiring the incoming lector's name in `swap_with`. If `swap_with` is empty, validation reports a missing incoming lector error.
+  - `G` / `Ganti` / `Substitute`: Confirms **Substitute** status (`is_present = false`), requiring the incoming lector's name in `substitute`. If `substitute` is empty, validation reports a missing incoming lector error.
+
+### Swap (`swap_with`) & Substitute (`substitute`)
+- Write the incoming lector's name directly (e.g., `Budi Santoso`) or with an explicit prefix (`T: Budi Santoso`, `Tukar - Budi Santoso`, `G: Siti Rahayu`, `Ganti: Siti Rahayu`).
+- Bare markers without a name (`T`, `Tukar`, `G`, `Ganti`, `Yes`, `1`) or ambiguous multi-person strings (`Budi / Andi`, `Siti, Rina`, `Budi atau Andi`) are rejected with a row-numbered validation error.
+
+### Empty Slot & Coverage (`empty_slot` / `covered_by`)
+- **Empty Without Cover**: `K`, `Kosong`, `Yes`, `True`, `1`, `Y`, `Empty`, `Unfilled`, `v`, `✓`.
+- **Empty With Cover** (any of the following):
+  1. Covering lector's name directly in `empty_slot` (e.g., `Maria`).
+  2. Prefixed name in `empty_slot` (e.g., `K: Maria`, `Kosong - Maria`, `Covered by: Maria`).
+  3. Unfilled marker (or blank) in `empty_slot` plus covering lector's name in the optional `covered_by` (`Penutup`) column.
+- Explicit negative boolean values (`false`, `0`, `no`, `n`, `tidak`) in `empty_slot`, `swap_with`, `substitute`, or `covered_by` are treated as "not applicable / none" so checkbox-based spreadsheets work cleanly.
+
+---
+
+## 4. Special Group Labels
+
+Labels such as **`EKA`**, **`KRISMA`**, and **`EPJP`** (case-insensitive; customizable in **Settings**) represent liturgical groups rather than individual lectors:
+- By default (`IgnoreSpecialGroupLabels = true`), they are excluded from the `Summary` ranking and receive `0` individual points/penalties, while remaining visible in `Details` and `Source Data` for full auditability.
+- If an individual lector substitutes for or covers a special group's slot, that individual lector still receives their earned `+2` or `+3` points.
+
+---
+
+## 5. Sample Input Examples
+
+### Sample Canonical CSV (UTF-8)
+```csv
+day,date,time,lector,is_present,swap_with,substitute,empty_slot,notes,lingkungan
+Sunday,2026-05-03,07:00,Maria,Yes,,,,,St. Petrus
+Sunday,2026-05-03,09:00,Budi,No,Andi,,,,"Tukaran jadwal minggu depan",St. Paulus
+Sunday,2026-05-03,17:00,Dedi,, ,Siti,,,"Tugas luar kota",St. Yosef
+Sunday,2026-05-10,07:00,Rina,,,,K,"Tidak hadir tanpa kabar",St. Maria
+Sunday,2026-05-10,09:00,Andi,,,,K: Maria,"Mendadak sakit, ditutup Maria",St. Paulus
+Sunday,2026-05-10,17:00,EKA,Yes,,,,"Kelompok EKA",Paroki
+```
+
+### Sample Indonesian Excel Layout
+| Hari | Tanggal | Jam | Nama Lektor | Hadir | Tukar | Pengganti | Kosong | Catatan | Wilayah |
+|---|---|---|---|---|---|---|---|---|---|
+| Minggu | 03/05/2026 | 07.00 | Maria | ✓ | | | | Bacaan I | Wilayah 1 |
+| Minggu | 03/05/2026 | 09.00 | Budi | | Andi | | | | Wilayah 2 |
+| Minggu | 03/05/2026 | 17.00 | Dedi | | | Siti | | Izin kerja | Wilayah 3 |
+| Minggu | 10/05/2026 | 07.00 | Rina | | | | Kosong | | Wilayah 1 |
+| Minggu | 10/05/2026 | 09.00 | Andi | | | | Kosong - Maria | | Wilayah 2 |
+
+---
+
+## 6. Export Format Structure
+
+### Excel (`.xlsx`) — 3 Formatted Worksheets
+1. **`Summary`**: `Rank`, `Lector`, `Present Points`, `Swap Points`, `Substitute Points`, `Empty Penalty`, `Coverage Bonus`, `Total Points`.
+2. **`Details`**: `Row`, `Day`, `Date` (`yyyy-MM-dd`), `Time` (`HH:mm`), `Assigned Lector`, `Outcome / Rule Applied`, `Assigned Points`, `Secondary Lector`, `Secondary Points`, `Notes`.
+3. **`Source Data`**: `Row`, `Day`, `Date` (`yyyy-MM-dd`), `Time` (`HH:mm`), `Lector`, `Is Present`, `Swap With`, `Substitute`, `Empty Slot`, (`Covered By` when present in input), `Notes`, followed by all preserved extra columns in original order.
+
+All three worksheets include a bold header row, frozen row 1, AutoFilter, adjusted column widths, and soft red highlighting (`#FCE8E6` fill / `#9C0006` bold text) on negative point cells.
+
+### CSV (`.csv`)
+UTF-8 encoded RFC 4180 CSV export of either the **Summary Ranking** or **Per-Slot Details** table.
