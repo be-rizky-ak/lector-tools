@@ -103,13 +103,13 @@ Sunday,2026-05-10,17:00,EKA,Yes,,,,"Kelompok EKA",Paroki
 ```
 
 ### Sample Indonesian Excel Layout
-| Hari | Tanggal | Jam | Nama Lektor | Hadir | Tukar | Pengganti | Kosong | Catatan | Wilayah |
-|---|---|---|---|---|---|---|---|---|---|
-| Minggu | 03/05/2026 | 07.00 | Maria | ✓ | | | | Bacaan I | Wilayah 1 |
-| Minggu | 03/05/2026 | 09.00 | Budi | | Andi | | | | Wilayah 2 |
-| Minggu | 03/05/2026 | 17.00 | Dedi | | | Siti | | Izin kerja | Wilayah 3 |
-| Minggu | 10/05/2026 | 07.00 | Rina | | | | Kosong | | Wilayah 1 |
-| Minggu | 10/05/2026 | 09.00 | Andi | | | | Kosong - Maria | | Wilayah 2 |
+| Hari | Tanggal | Jam | Nama Lektor | Hadir | Tukar | Pengganti | Kosong | Catatan |
+|---|---|---|---|---|---|---|---|---|
+| Minggu | 03/05/2026 | 07.00 | Maria | ✓ | | | | Bacaan I |
+| Minggu | 03/05/2026 | 09.00 | Budi | | Andi | | | |
+| Minggu | 03/05/2026 | 17.00 | Dedi | | | Siti | | Izin kerja |
+| Minggu | 10/05/2026 | 07.00 | Rina | | | | Kosong | |
+| Minggu | 10/05/2026 | 09.00 | Andi | | | | Kosong - Maria | |
 
 ---
 

@@ -72,7 +72,7 @@ Once all rows are valid (`Validation: Valid (0 Errors)`), inspect the three data
 - Shows every imported service slot row-by-row (`Row`, `Day`, `Date`, `Time`, `Assigned Lector`, `Outcome / Rule Applied`, `Assigned Points`, `Secondary Lector`, `Secondary Points`, `Notes`) so coordinators can verify how every point or penalty was derived.
 
 ### Imported Source Preview Tab
-- Shows the raw imported cells along with any extra/custom columns (such as `Lingkungan` or `Wilayah`) from your original spreadsheet.
+- Shows the raw imported cells along with any extra/custom columns (such as `Lingkungan`) from your original spreadsheet.
 
 ---
 
