@@ -55,3 +55,15 @@ CodeCoverage/
 *.VisualState.xml
 TestResult.xml
 nunit-*.xml
+
+# Publish output (keep directory placeholder)
+publish/*
+!publish/.gitkeep
+
+# IDE / User files
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+
