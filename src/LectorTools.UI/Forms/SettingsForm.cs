@@ -34,7 +34,7 @@ internal sealed class SettingsForm : Form
         AutoScaleMode = AutoScaleMode.Dpi;
         Font = new Font("Segoe UI", 9.5f, FontStyle.Regular);
         BackColor = Color.White;
-        ClientSize = new Size(520, 440);
+        ClientSize = new Size(560, 440);
 
         var root = new TableLayoutPanel
         {
