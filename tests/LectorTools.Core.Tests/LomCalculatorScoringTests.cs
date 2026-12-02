@@ -162,41 +162,77 @@ public sealed class LomCalculatorScoringTests
     }
 
     [Theory]
-    [InlineData("Maria", null)]
-    [InlineData("K: Maria", null)]
-    [InlineData("Kosong - Maria", null)]
-    [InlineData("K", "Maria")]
-    [InlineData(null, "Maria")]
+    [InlineData(null, "Maria", null)]
+    [InlineData("false", "Andi", null)]
+    [InlineData("No", "Budi", null)]
+    [InlineData("K", "Maria", null)]
+    [InlineData("false", "K", "Maria")]
+    [InlineData("false", null, "Maria")]
     public void EmptySlotWithCover_PenalizesAssignedMinusOneAndAwardsCoverPlusThree(
+        string? presentMarker,
         string? emptyCell,
         string? coveredByCell)
     {
+        string expectedCover = emptyCell is not null && emptyCell != "K"
+            ? emptyCell
+            : coveredByCell!;
+
         SlotImportBatch batch = CreateBatch(Row(
             2,
-            lector: "Andi",
-            isPresent: "false",
+            lector: "Rina",
+            isPresent: presentMarker,
             emptySlot: emptyCell,
             coveredBy: coveredByCell));
 
         LomCalculationResult result = _calculator.Calculate(batch);
 
         Assert.True(result.IsValid);
-        LectorSummaryRow maria = Assert.Single(result.Summaries, s => s.Lector == "Maria");
-        Assert.Equal(3, maria.CoverageBonus);
-        Assert.Equal(3, maria.TotalPoints);
-        Assert.True(maria.IsHighestScore);
+        LectorSummaryRow coverSummary = Assert.Single(result.Summaries, s => s.Lector == expectedCover);
+        Assert.Equal(3, coverSummary.CoverageBonus);
+        Assert.Equal(3, coverSummary.TotalPoints);
+        Assert.True(coverSummary.IsHighestScore);
 
-        LectorSummaryRow andi = Assert.Single(result.Summaries, s => s.Lector == "Andi");
-        Assert.Equal(-1, andi.EmptyPenalty);
-        Assert.Equal(-1, andi.TotalPoints);
-        Assert.True(andi.IsLowestScore);
-        Assert.True(andi.HasNegativeScore);
+        LectorSummaryRow assignedSummary = Assert.Single(result.Summaries, s => s.Lector == "Rina");
+        Assert.Equal(-1, assignedSummary.EmptyPenalty);
+        Assert.Equal(0, assignedSummary.CoverageBonus);
+        Assert.Equal(-1, assignedSummary.TotalPoints);
+        Assert.True(assignedSummary.IsLowestScore);
+        Assert.True(assignedSummary.HasNegativeScore);
 
         SlotCalculationDetail detail = Assert.Single(result.Details);
         Assert.Equal(SlotOutcomeType.EmptyCovered, detail.OutcomeType);
         Assert.Equal(-1, detail.AssignedPoints);
-        Assert.Equal("Maria", detail.SecondaryLector);
+        Assert.Equal(expectedCover, detail.SecondaryLector);
         Assert.Equal(3, detail.SecondaryPoints);
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("No", "")]
+    [InlineData("false", "   ")]
+    public void BlankEmptySlot_AwardsNoCoverageBonus_AndPenalizesAbsentAssignedLectorMinusOne(
+        string? presentMarker,
+        string? emptySlotValue)
+    {
+        SlotImportBatch batch = CreateBatch(Row(
+            2,
+            lector: "Andi",
+            isPresent: presentMarker,
+            emptySlot: emptySlotValue));
+
+        LomCalculationResult result = _calculator.Calculate(batch);
+
+        Assert.True(result.IsValid);
+        LectorSummaryRow andi = Assert.Single(result.Summaries);
+        Assert.Equal("Andi", andi.Lector);
+        Assert.Equal(-1, andi.EmptyPenalty);
+        Assert.Equal(0, andi.CoverageBonus);
+        Assert.Equal(-1, andi.TotalPoints);
+
+        SlotCalculationDetail detail = Assert.Single(result.Details);
+        Assert.Null(detail.SecondaryLector);
+        Assert.Equal(0, detail.SecondaryPoints);
+        Assert.Equal(-1, detail.AssignedPoints);
     }
 
     [Theory]

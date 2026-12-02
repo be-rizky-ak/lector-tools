@@ -187,6 +187,13 @@ public sealed class LomRecordValidator : ILomRecordValidator
                 "empty_slot",
                 $"Empty/cover indicator ('{emptyParse.ErrorDetail}') is missing the covering lector's name."));
         }
+        else if (emptyParse.Kind == EmptySlotParseKind.InvalidPrefixedOrNonNameValue)
+        {
+            errors.Add(new ValidationError(
+                rowNum,
+                "empty_slot",
+                $"Invalid value '{emptyParse.ErrorDetail}' in 'empty_slot' — enter the covering lector's name directly without prefixes (e.g., 'Andi'), or leave blank if uncovered."));
+        }
         else if (emptyParse.Kind == EmptySlotParseKind.InvalidAmbiguousCoverName)
         {
             errors.Add(new ValidationError(
@@ -290,9 +297,19 @@ public sealed class LomRecordValidator : ILomRecordValidator
             {
                 outcome = SlotOutcomeType.EmptyCovered;
                 secondaryLector = emptyParse.CoveringLectorName;
-                normalizedEmptySlot = string.IsNullOrWhiteSpace(row.EmptySlot)
-                    ? "K"
-                    : row.EmptySlot.Trim();
+                if (string.IsNullOrWhiteSpace(row.EmptySlot))
+                {
+                    normalizedEmptySlot = null;
+                }
+                else if (SlotValueParser.IsUnfilledEmptyMarker(row.EmptySlot))
+                {
+                    normalizedEmptySlot = row.EmptySlot.Trim();
+                }
+                else
+                {
+                    normalizedEmptySlot = emptyParse.CoveringLectorName;
+                }
+
                 normalizedCoveredBy = emptyParse.CoveringLectorName;
             }
             else

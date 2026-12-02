@@ -69,9 +69,14 @@ public sealed class LomCalculator : ILomCalculator
 
         foreach (NormalizedSlotRecord record in validation.ValidRecords)
         {
+            string? resolvedSecondaryLector = record.SecondaryLector ??
+                (record.Outcome == SlotOutcomeType.EmptyCovered && !string.IsNullOrWhiteSpace(record.EmptySlot)
+                    ? record.EmptySlot
+                    : null);
+
             bool assignedIgnored = effectiveSettings.ShouldIgnoreIdentity(record.Lector);
-            bool secondaryIgnored = record.SecondaryLector is not null &&
-                                    effectiveSettings.ShouldIgnoreIdentity(record.SecondaryLector);
+            bool secondaryIgnored = resolvedSecondaryLector is not null &&
+                                    effectiveSettings.ShouldIgnoreIdentity(resolvedSecondaryLector);
 
             (int rawAssigned, int rawSecondary, string baseDescription) = record.Outcome switch
             {
@@ -82,11 +87,11 @@ public sealed class LomCalculator : ILomCalculator
                 SlotOutcomeType.Swap => (
                     0,
                     SwapIncomingPointsValue,
-                    $"Swap (Tukar) with {record.SecondaryLector}"),
+                    $"Swap (Tukar) with {resolvedSecondaryLector}"),
                 SlotOutcomeType.Substitute => (
                     0,
                     SubstituteIncomingPointsValue,
-                    $"Substitute (Ganti) by {record.SecondaryLector}"),
+                    $"Substitute (Ganti) by {resolvedSecondaryLector}"),
                 SlotOutcomeType.EmptyUnfilled => (
                     EmptyPenaltyValue,
                     0,
@@ -94,7 +99,7 @@ public sealed class LomCalculator : ILomCalculator
                 SlotOutcomeType.EmptyCovered => (
                     EmptyPenaltyValue,
                     CoverageBonusValue,
-                    $"Empty Slot (Covered by {record.SecondaryLector})"),
+                    $"Empty Slot (Covered by {resolvedSecondaryLector})"),
                 SlotOutcomeType.NoAttendance => (
                     EmptyPenaltyValue,
                     0,
@@ -103,7 +108,7 @@ public sealed class LomCalculator : ILomCalculator
             };
 
             int appliedAssigned = assignedIgnored ? 0 : rawAssigned;
-            int appliedSecondary = (record.SecondaryLector is null || secondaryIgnored) ? 0 : rawSecondary;
+            int appliedSecondary = (resolvedSecondaryLector is null || secondaryIgnored) ? 0 : rawSecondary;
 
             if (!assignedIgnored)
             {
@@ -121,9 +126,9 @@ public sealed class LomCalculator : ILomCalculator
                 }
             }
 
-            if (record.SecondaryLector is not null && !secondaryIgnored)
+            if (resolvedSecondaryLector is not null && !secondaryIgnored)
             {
-                LectorScoreAccumulator secondaryAcc = GetOrCreateAccumulator(record.SecondaryLector);
+                LectorScoreAccumulator secondaryAcc = GetOrCreateAccumulator(resolvedSecondaryLector);
                 switch (record.Outcome)
                 {
                     case SlotOutcomeType.Swap:
@@ -141,7 +146,7 @@ public sealed class LomCalculator : ILomCalculator
             string outcomeDescription = BuildOutcomeDescription(
                 baseDescription,
                 assignedIgnored,
-                record.SecondaryLector is not null,
+                resolvedSecondaryLector is not null,
                 secondaryIgnored);
 
             details.Add(new SlotCalculationDetail
@@ -155,7 +160,7 @@ public sealed class LomCalculator : ILomCalculator
                 OutcomeType = record.Outcome,
                 OutcomeDescription = outcomeDescription,
                 AssignedPoints = appliedAssigned,
-                SecondaryLector = record.SecondaryLector,
+                SecondaryLector = resolvedSecondaryLector,
                 IsSecondarySpecialGroupIgnored = secondaryIgnored,
                 SecondaryPoints = appliedSecondary,
                 Notes = record.Notes,

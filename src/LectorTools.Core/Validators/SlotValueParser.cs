@@ -31,6 +31,7 @@ public enum EmptySlotParseKind
     Unfilled,
     Covered,
     InvalidMissingCoverName,
+    InvalidPrefixedOrNonNameValue,
     InvalidAmbiguousCoverName,
     ConflictingCoverNames
 }
@@ -141,13 +142,40 @@ public static class SlotValueParser
         "sub:", "g:", "g -"
     ];
 
-    private static readonly string[] EmptyCoverPrefixes =
+    private static readonly string[] DisallowedEmptySlotPrefixes =
     [
         "kosong:", "kosong -", "empty:", "empty -",
         "covered by:", "covered by -", "cover:", "cover -",
-        "ditutup oleh:", "dicover oleh:", "penutup:",
-        "k:", "k -"
+        "ditutup oleh:", "dicover oleh:", "penutup:", "penutup -",
+        "tukar dengan:", "tukar dengan -", "tukar:", "tukar -",
+        "swap with:", "swap with -", "swap:", "swap -",
+        "digantikan oleh:", "digantikan:", "pengganti:", "pengganti -",
+        "ganti:", "ganti -", "substituted by:", "substitute:", "substitute -",
+        "sub:", "k:", "k -", "t:", "t -", "g:", "g -"
     ];
+
+    private static readonly HashSet<string> NonNamePlaceholderTokens = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "--", "---", "—", "–", ".", "..", "...", "*",
+        "n/a", "na", "none", "null", "nil", "blank", "tbd", "tba", "unknown",
+        "tidak ada", "belum ada", "tanpa pengganti", "tidak ada pengganti",
+        "kosong tanpa pengganti", "belum ditentukan",
+        "hadir", "present", "tidak hadir", "absent", "absen", "alpa",
+        "izin", "sakit", "cuti",
+        "swap", "tukar", "t",
+        "substitute", "sub", "ganti", "pengganti", "g",
+        "cover", "covered", "penutup"
+    };
+
+    private static readonly string[] NonNamePhrasePrefixes =
+    [
+        "kosong ", "empty ", "tidak ", "belum ", "tanpa ",
+        "absen ", "absent ", "no ", "none ", "izin ", "sakit ",
+        "cover ", "covered "
+    ];
+
+    private static readonly char[] DisallowedCoverNameCharacters =
+        [':', '(', ')', '[', ']', '{', '}', '=', '#', '@'];
 
     private static readonly char[] AmbiguousNameCharacters = ['/', ',', ';', '&', '+', '|', '?'];
 
@@ -328,6 +356,9 @@ public static class SlotValueParser
         return new IncomingLectorParseResult(IncomingLectorParseKind.ValidName, NormalizePersonName(extracted));
     }
 
+    public static bool IsUnfilledEmptyMarker(string? raw) =>
+        !string.IsNullOrWhiteSpace(raw) && UnfilledEmptyMarkers.Contains(raw.Trim());
+
     public static EmptySlotParseResult ParseEmptyAndCover(string? rawEmptySlot, string? rawCoveredBy)
     {
         EmptySlotParseKind slotKind = EmptySlotParseKind.None;
@@ -348,7 +379,7 @@ public static class SlotValueParser
                         EmptySlotParseKind.InvalidMissingCoverName,
                         ErrorDetail: trimmedEmpty);
                 }
-                else if (TryStripMatchingPrefix(trimmedEmpty, EmptyCoverPrefixes, out string afterPrefix))
+                else if (TryStripMatchingPrefix(trimmedEmpty, DisallowedEmptySlotPrefixes, out string afterPrefix))
                 {
                     if (string.IsNullOrWhiteSpace(afterPrefix) ||
                         UnfilledEmptyMarkers.Contains(afterPrefix) ||
@@ -359,25 +390,24 @@ public static class SlotValueParser
                             ErrorDetail: trimmedEmpty);
                     }
 
-                    if (IsAmbiguousLectorName(afterPrefix))
-                    {
-                        return new EmptySlotParseResult(
-                            EmptySlotParseKind.InvalidAmbiguousCoverName,
-                            ErrorDetail: trimmedEmpty);
-                    }
-
-                    slotKind = EmptySlotParseKind.Covered;
-                    slotCoverName = NormalizePersonName(afterPrefix);
+                    return new EmptySlotParseResult(
+                        EmptySlotParseKind.InvalidPrefixedOrNonNameValue,
+                        ErrorDetail: trimmedEmpty);
+                }
+                else if (IsNonNameOrPrefixedCoverValue(trimmedEmpty))
+                {
+                    return new EmptySlotParseResult(
+                        EmptySlotParseKind.InvalidPrefixedOrNonNameValue,
+                        ErrorDetail: trimmedEmpty);
+                }
+                else if (IsAmbiguousLectorName(trimmedEmpty))
+                {
+                    return new EmptySlotParseResult(
+                        EmptySlotParseKind.InvalidAmbiguousCoverName,
+                        ErrorDetail: trimmedEmpty);
                 }
                 else
                 {
-                    if (IsAmbiguousLectorName(trimmedEmpty))
-                    {
-                        return new EmptySlotParseResult(
-                            EmptySlotParseKind.InvalidAmbiguousCoverName,
-                            ErrorDetail: trimmedEmpty);
-                    }
-
                     slotKind = EmptySlotParseKind.Covered;
                     slotCoverName = NormalizePersonName(trimmedEmpty);
                 }
@@ -389,25 +419,46 @@ public static class SlotValueParser
             string trimmedCover = rawCoveredBy.Trim();
             if (!NegativeIndicatorTokens.Contains(trimmedCover))
             {
-                string extractedCover = StripMatchingPrefix(trimmedCover, EmptyCoverPrefixes);
-                if (string.IsNullOrWhiteSpace(extractedCover) ||
-                    UnfilledEmptyMarkers.Contains(extractedCover) ||
-                    extractedCover.Equals("cover", StringComparison.OrdinalIgnoreCase) ||
-                    extractedCover is "?" or "-")
+                if (trimmedCover is "?" or "-" ||
+                    UnfilledEmptyMarkers.Contains(trimmedCover) ||
+                    trimmedCover.Equals("cover", StringComparison.OrdinalIgnoreCase))
                 {
                     return new EmptySlotParseResult(
                         EmptySlotParseKind.InvalidMissingCoverName,
                         ErrorDetail: trimmedCover);
                 }
 
-                if (IsAmbiguousLectorName(extractedCover))
+                if (TryStripMatchingPrefix(trimmedCover, DisallowedEmptySlotPrefixes, out string afterCoverPrefix))
+                {
+                    if (string.IsNullOrWhiteSpace(afterCoverPrefix) ||
+                        UnfilledEmptyMarkers.Contains(afterCoverPrefix) ||
+                        afterCoverPrefix is "?" or "-")
+                    {
+                        return new EmptySlotParseResult(
+                            EmptySlotParseKind.InvalidMissingCoverName,
+                            ErrorDetail: trimmedCover);
+                    }
+
+                    return new EmptySlotParseResult(
+                        EmptySlotParseKind.InvalidPrefixedOrNonNameValue,
+                        ErrorDetail: trimmedCover);
+                }
+
+                if (IsNonNameOrPrefixedCoverValue(trimmedCover))
+                {
+                    return new EmptySlotParseResult(
+                        EmptySlotParseKind.InvalidPrefixedOrNonNameValue,
+                        ErrorDetail: trimmedCover);
+                }
+
+                if (IsAmbiguousLectorName(trimmedCover))
                 {
                     return new EmptySlotParseResult(
                         EmptySlotParseKind.InvalidAmbiguousCoverName,
                         ErrorDetail: trimmedCover);
                 }
 
-                string normalizedCover = NormalizePersonName(extractedCover);
+                string normalizedCover = NormalizePersonName(trimmedCover);
                 if (slotKind == EmptySlotParseKind.Covered &&
                     slotCoverName is not null &&
                     !string.Equals(slotCoverName, normalizedCover, StringComparison.OrdinalIgnoreCase))
@@ -422,6 +473,44 @@ public static class SlotValueParser
         }
 
         return new EmptySlotParseResult(slotKind, slotCoverName);
+    }
+
+    private static bool IsNonNameOrPrefixedCoverValue(string candidate)
+    {
+        if (string.IsNullOrWhiteSpace(candidate))
+        {
+            return true;
+        }
+
+        if (NonNamePlaceholderTokens.Contains(candidate))
+        {
+            return true;
+        }
+
+        if (!candidate.Any(char.IsLetter))
+        {
+            return true;
+        }
+
+        if (candidate.IndexOfAny(DisallowedCoverNameCharacters) >= 0)
+        {
+            return true;
+        }
+
+        if (candidate.Contains(" - ", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        foreach (string phrasePrefix in NonNamePhrasePrefixes)
+        {
+            if (candidate.StartsWith(phrasePrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public static bool IsAmbiguousLectorName(string candidate)
