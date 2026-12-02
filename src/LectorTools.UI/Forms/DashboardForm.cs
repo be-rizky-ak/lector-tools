@@ -1,5 +1,6 @@
 using LectorTools.Core.Interfaces;
 using LectorTools.Core.Models;
+using LectorTools.Infrastructure.Excel;
 using LectorTools.Infrastructure.Export;
 using LectorTools.UI.Assets;
 using LectorTools.UI.Controls;
@@ -18,6 +19,7 @@ internal sealed class DashboardForm : Form
     private readonly ILomCalculator _calculator;
     private readonly ExcelReportExporter _excelExporter;
     private readonly CsvReportExporter _csvExporter;
+    private readonly ILomTemplateGenerator _templateGenerator;
 
     private AppSettings _currentSettings = new();
     private LomCalculatorForm? _openCalculatorForm;
@@ -28,7 +30,8 @@ internal sealed class DashboardForm : Form
         IAttendanceReader csvReader,
         ILomCalculator calculator,
         ExcelReportExporter excelExporter,
-        CsvReportExporter csvExporter)
+        CsvReportExporter csvExporter,
+        ILomTemplateGenerator? templateGenerator = null)
     {
         _settingsService = settingsService ?? throw new ArgumentNullException(nameof(settingsService));
         _excelReader = excelReader ?? throw new ArgumentNullException(nameof(excelReader));
@@ -36,6 +39,7 @@ internal sealed class DashboardForm : Form
         _calculator = calculator ?? throw new ArgumentNullException(nameof(calculator));
         _excelExporter = excelExporter ?? throw new ArgumentNullException(nameof(excelExporter));
         _csvExporter = csvExporter ?? throw new ArgumentNullException(nameof(csvExporter));
+        _templateGenerator = templateGenerator ?? new ExcelTemplateGenerator();
 
         Text = "Lector Tools";
         Icon = AppIcons.CreateApplicationIcon();
@@ -190,7 +194,8 @@ internal sealed class DashboardForm : Form
             _calculator,
             _excelExporter,
             _csvExporter,
-            () => _currentSettings);
+            () => _currentSettings,
+            _templateGenerator);
 
         _openCalculatorForm.Show(this);
     }
