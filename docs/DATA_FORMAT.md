@@ -15,10 +15,35 @@ Lector Tools imports monthly lector attendance records from **Excel (`.xlsx`)** 
 | `is_present` | `bool?` | Optional | Attendance indicator (`true`, `false`, or `null` when blank). Also supports single status codes `T`/`G`/`K` (see Section 3). |
 | `swap_with` | `string?` | Optional | Name of the incoming lector who swapped (`Tukar`) into this slot. |
 | `substitute` | `string?` | Optional | Name of the incoming lector who substituted (`Ganti`) for this slot. |
-| `empty_slot` | `string?` | Optional | Empty/unfilled slot marker (`K`, `Kosong`, `Yes`) or covering lector specification (`Maria`, `K: Maria`, `Kosong - Maria`). |
+| `empty_slot` | `string?` | Optional | Covering lector's name entered **directly** without any `K:` prefix (e.g., `Maria`, `Andi`), or left blank when there is no covering lector. |
 | `covered_by` | `string?` | Optional | Optional dedicated helper column naming the lector who covered an empty slot. |
 | `notes` | `string?` | Optional | Free-text coordinator notes. **Always preserved completely unmodified** and **never** parsed to infer swaps, substitutes, or coverage. |
 | *Extra Columns* | `Dictionary<string, string>` | Optional | Any unrecognized columns in the source file are preserved verbatim in original column order and written to the `Source Data` export sheet. |
+
+---
+
+## 1B. Standard Downloadable Excel Template (`LOM_Attendance_Template.xlsx`)
+
+Coordinators can click **Download Excel Template** directly inside the **LOM Calculator** window to save a ready-to-use `.xlsx` workbook containing two worksheets:
+
+1. **`Attendance` (Worksheet 1 — Ready for Direct Import)**:
+   - Row 1 contains the exact 9 canonical LOM input columns in standard order:
+     `day`, `date`, `time`, `lector`, `is_present`, `swap_with`, `substitute`, `empty_slot`, `notes`
+   - **Visual & Structural Required vs. Optional Distinction**:
+     - **Required Columns (`day`, `date`, `time`, `lector` — Columns A–D)**: Styled with bold blue headers (`#DBEAFE` fill / `#1E3A8A` text), a medium accent bottom border, and a vertical divider border separating required columns from optional columns.
+     - **Optional Columns (`is_present`, `swap_with`, `substitute`, `empty_slot`, `notes` — Columns E–I)**: Styled with soft slate italic headers (`#F3F4F6` fill / `#4B5563` text).
+     - Clicking any cell in Excel also displays a non-blocking input prompt indicating whether the column is `Required` or `Optional` along with accepted values.
+   - Pre-formatted `date` (`yyyy-MM-dd`) and `time` (`HH:mm`) columns, frozen Row 1, AutoFilter, and readable column widths.
+   - Includes **5 valid illustrative example rows** (Rows 2–6) demonstrating:
+     1. Regular attendance (`is_present = Yes`)
+     2. Swap (`is_present = No`, `swap_with = Andi`)
+     3. Substitute (`is_present = No`, `substitute = Siti`)
+     4. Empty slot coverage (`is_present = No`, `empty_slot = Maria`)
+     5. Unfulfilled assignment — absent with no coverage (`is_present = No`, `empty_slot` blank)
+2. **`Instructions` (Worksheet 2 — Coordinator Reference)**:
+   - Explains the quick-start workflow, Required vs. Optional column rules, accepted date/time/status formats, scoring impact per column, and examples.
+
+Because `Attendance` is the first worksheet and uses canonical column names, a completed template workbook imports directly into Lector Tools without renaming any headers.
 
 ---
 
@@ -72,11 +97,13 @@ Column order is **not** fixed. Header matching is case-insensitive and ignores e
 - Bare markers without a name (`T`, `Tukar`, `G`, `Ganti`, `Yes`, `1`) or ambiguous multi-person strings (`Budi / Andi`, `Siti, Rina`, `Budi atau Andi`) are rejected with a row-numbered validation error.
 
 ### Empty Slot & Coverage (`empty_slot` / `covered_by`)
-- **Empty Without Cover**: `K`, `Kosong`, `Yes`, `True`, `1`, `Y`, `Empty`, `Unfilled`, `v`, `✓`.
-- **Empty With Cover** (any of the following):
-  1. Covering lector's name directly in `empty_slot` (e.g., `Maria`).
-  2. Prefixed name in `empty_slot` (e.g., `K: Maria`, `Kosong - Maria`, `Covered by: Maria`).
-  3. Unfilled marker (or blank) in `empty_slot` plus covering lector's name in the optional `covered_by` (`Penutup`) column.
+- **Empty With Cover**:
+  1. Write the covering lector's name **directly** in `empty_slot` without any prefix (e.g., `Maria`, `Andi`, `Budi`). The covering lector receives `+3` (`Coverage Bonus`) and the originally assigned lector receives `-1` (`Empty Penalty`).
+  2. Alternatively, enter the covering lector's name directly in the optional `covered_by` (`Penutup`) column.
+- **Uncovered / Unfulfilled Assignment (No Cover)**:
+  - Leave `empty_slot` **blank** when an absent lector's slot was not covered (`is_present` = `No` or blank; assigned lector receives `-1` and no `+3` coverage bonus is awarded). Bare unfilled status markers (`K`, `Kosong`, `Yes`, `Empty`, `Unfilled`) without a name also record an unfilled slot (`-1` assigned, `0` coverage bonus).
+- **Rejected Values**:
+  - Legacy prefixed values (such as `K: Andi`, `Kosong - Maria`, `Covered by: Maria`), incomplete prefixes (`K:`), and arbitrary non-name placeholders (`-`, `?`, `N/A`, `None`, `TBD`, `Tidak ada`, `Tidak hadir`, `Absent`, digits-only) are **rejected** during validation so prefixes or placeholder strings are never misparsed as lector names.
 - Explicit negative boolean values (`false`, `0`, `no`, `n`, `tidak`) in `empty_slot`, `swap_with`, `substitute`, or `covered_by` are treated as "not applicable / none" so checkbox-based spreadsheets work cleanly.
 
 ---
@@ -96,9 +123,9 @@ Labels such as **`EKA`**, **`KRISMA`**, and **`EPJP`** (case-insensitive; custom
 day,date,time,lector,is_present,swap_with,substitute,empty_slot,notes,lingkungan
 Sunday,2026-05-03,07:00,Maria,Yes,,,,,St. Petrus
 Sunday,2026-05-03,09:00,Budi,No,Andi,,,,"Tukaran jadwal minggu depan",St. Paulus
-Sunday,2026-05-03,17:00,Dedi,, ,Siti,,,"Tugas luar kota",St. Yosef
-Sunday,2026-05-10,07:00,Rina,,,,K,"Tidak hadir tanpa kabar",St. Maria
-Sunday,2026-05-10,09:00,Andi,,,,K: Maria,"Mendadak sakit, ditutup Maria",St. Paulus
+Sunday,2026-05-03,17:00,Dedi,No,,Siti,,"Tugas luar kota",St. Yosef
+Sunday,2026-05-10,07:00,Rina,No,,,,"Tidak hadir tanpa kabar",St. Maria
+Sunday,2026-05-10,09:00,Andi,No,,,Maria,"Mendadak sakit, ditutup Maria",St. Paulus
 Sunday,2026-05-10,17:00,EKA,Yes,,,,"Kelompok EKA",Paroki
 ```
 
@@ -106,10 +133,10 @@ Sunday,2026-05-10,17:00,EKA,Yes,,,,"Kelompok EKA",Paroki
 | Hari | Tanggal | Jam | Nama Lektor | Hadir | Tukar | Pengganti | Kosong | Catatan |
 |---|---|---|---|---|---|---|---|---|
 | Minggu | 03/05/2026 | 07.00 | Maria | ✓ | | | | Bacaan I |
-| Minggu | 03/05/2026 | 09.00 | Budi | | Andi | | | |
-| Minggu | 03/05/2026 | 17.00 | Dedi | | | Siti | | Izin kerja |
-| Minggu | 10/05/2026 | 07.00 | Rina | | | | Kosong | |
-| Minggu | 10/05/2026 | 09.00 | Andi | | | | Kosong - Maria | |
+| Minggu | 03/05/2026 | 09.00 | Budi | Tidak | Andi | | | |
+| Minggu | 03/05/2026 | 17.00 | Dedi | Tidak | | Siti | | Izin kerja |
+| Minggu | 10/05/2026 | 07.00 | Rina | Tidak | | | | Tidak hadir tanpa kabar |
+| Minggu | 10/05/2026 | 09.00 | Andi | Tidak | | | Maria | Ditutup Maria |
 
 ---
 
