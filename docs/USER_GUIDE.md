@@ -29,12 +29,25 @@ Click **Save Settings** to save your preferences locally to `%LocalAppData%\Lect
 
 ---
 
-## 3. Importing an Attendance Spreadsheet or CSV
+## 3. Preparing & Importing Monthly Attendance Data
 
+### Option A: Using the Built-In Excel Template (Recommended)
 1. Open **LOM Calculator** from the Dashboard.
-2. Click **Import File (.xlsx / .csv)** and select your monthly attendance file.
-3. **Multi-Sheet Excel Workbooks**: If your `.xlsx` file has more than one worksheet, the **Select Worksheet** dialog appears automatically. Select the sheet containing the month's attendance records and click **Import Sheet**.
-4. During import and calculation, a progress indicator appears in the bottom status bar so the window stays responsive even on large workbooks.
+2. Click **Download Excel Template** in the top action bar and save `LOM_Attendance_Template.xlsx` to your preferred folder.
+3. Open the downloaded workbook in Microsoft Excel (or a compatible spreadsheet application):
+   - **`Instructions` worksheet**: Reviews each column, accepted formats, and LOM scoring examples.
+   - **`Attendance` worksheet**: Pre-formatted with the 9 supported columns (`day`, `date`, `time`, `lector`, `is_present`, `swap_with`, `substitute`, `empty_slot`, `notes`) and 5 illustrative example rows:
+     - **Blue bold headers (`day`, `date`, `time`, `lector`)** are **required** on every row.
+     - **Gray italic headers (`is_present`, `swap_with`, `substitute`, `empty_slot`, `notes`)** are **optional**.
+   - Replace the example rows with your monthly attendance schedule while keeping Row 1 column headers unchanged:
+     - If an empty slot was covered by another lector, enter the covering lector's name **directly** in `empty_slot` (e.g., `Maria` or `Andi`) **without** any `K:` prefix.
+     - If an absent lector's slot was **not** covered, leave `empty_slot` blank.
+4. Save your completed `.xlsx` file in Excel.
+
+### Option B: Importing Your Completed Excel or CSV File
+1. In **LOM Calculator**, click **Import File (.xlsx / .csv)** and select your completed monthly attendance file.
+2. **Multi-Sheet Excel Workbooks**: If your `.xlsx` file has more than one worksheet (such as the template's `Attendance` and `Instructions` tabs), the **Select Worksheet** dialog appears with `Attendance` pre-selected—click **Import Sheet** to proceed.
+3. During import and calculation, a progress indicator appears in the bottom status bar so the window stays responsive even on large workbooks.
 
 ---
 

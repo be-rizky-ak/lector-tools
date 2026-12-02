@@ -1,6 +1,7 @@
 using System.Globalization;
 using LectorTools.Core.Interfaces;
 using LectorTools.Core.Models;
+using LectorTools.Infrastructure.Excel;
 using LectorTools.Infrastructure.Export;
 using LectorTools.UI.Assets;
 
@@ -26,6 +27,7 @@ internal sealed class LomCalculatorForm : Form
     private readonly ILomCalculator _calculator;
     private readonly ExcelReportExporter _excelExporter;
     private readonly CsvReportExporter _csvExporter;
+    private readonly ILomTemplateGenerator _templateGenerator;
     private readonly Func<AppSettings> _settingsAccessor;
 
     private SlotImportBatch? _currentBatch;
@@ -37,6 +39,7 @@ internal sealed class LomCalculatorForm : Form
 
     // UI Controls
     private readonly Button _importButton;
+    private readonly Button _downloadTemplateButton;
     private readonly Button _recalculateButton;
     private readonly Button _exportButton;
     private readonly ComboBox _sortComboBox;
@@ -64,7 +67,8 @@ internal sealed class LomCalculatorForm : Form
         ILomCalculator calculator,
         ExcelReportExporter excelExporter,
         CsvReportExporter csvExporter,
-        Func<AppSettings> settingsAccessor)
+        Func<AppSettings> settingsAccessor,
+        ILomTemplateGenerator? templateGenerator = null)
     {
         _excelReader = excelReader ?? throw new ArgumentNullException(nameof(excelReader));
         _csvReader = csvReader ?? throw new ArgumentNullException(nameof(csvReader));
@@ -72,6 +76,7 @@ internal sealed class LomCalculatorForm : Form
         _excelExporter = excelExporter ?? throw new ArgumentNullException(nameof(excelExporter));
         _csvExporter = csvExporter ?? throw new ArgumentNullException(nameof(csvExporter));
         _settingsAccessor = settingsAccessor ?? throw new ArgumentNullException(nameof(settingsAccessor));
+        _templateGenerator = templateGenerator ?? new ExcelTemplateGenerator();
 
         Text = "LOM Calculator — Lector Tools";
         Icon = AppIcons.CreateApplicationIcon();
@@ -104,13 +109,26 @@ internal sealed class LomCalculatorForm : Form
             Margin = new Padding(0, 0, 0, 10)
         };
 
+        var actionBarStack = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            ColumnCount = 1,
+            RowCount = 2,
+            Margin = new Padding(0)
+        };
+        actionBarStack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        actionBarStack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
         var actionFlow = new TableLayoutPanel
         {
             Dock = DockStyle.Top,
             AutoSize = true,
-            ColumnCount = 6,
-            RowCount = 1
+            ColumnCount = 7,
+            RowCount = 1,
+            Margin = new Padding(0)
         };
+        actionFlow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         actionFlow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         actionFlow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
         actionFlow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -121,13 +139,17 @@ internal sealed class LomCalculatorForm : Form
         _importButton = CreatePrimaryButton("Import File (.xlsx / .csv)", Color.FromArgb(37, 99, 235));
         _importButton.Click += async (_, _) => await HandleImportAsync();
 
+        _downloadTemplateButton = CreateSecondaryButton("Download Excel Template");
+        _downloadTemplateButton.Margin = new Padding(8, 2, 0, 2);
+        _downloadTemplateButton.Click += async (_, _) => await HandleDownloadTemplateAsync();
+
         _fileBadgeLabel = new Label
         {
-            Text = "No attendance file loaded. Click 'Import File (.xlsx / .csv)' to begin.",
+            Text = "No attendance file loaded. Click 'Download Excel Template' for a sample sheet, or 'Import File (.xlsx / .csv)' to begin.",
             AutoSize = true,
             Anchor = AnchorStyles.Left,
             ForeColor = Color.FromArgb(75, 85, 99),
-            Margin = new Padding(12, 6, 12, 6)
+            Margin = new Padding(2, 6, 2, 0)
         };
 
         var sortLabel = new Label
@@ -142,7 +164,7 @@ internal sealed class LomCalculatorForm : Form
         _sortComboBox = new ComboBox
         {
             DropDownStyle = ComboBoxStyle.DropDownList,
-            Width = 205,
+            Width = 190,
             Anchor = AnchorStyles.Right,
             Margin = new Padding(0, 4, 10, 4)
         };
@@ -172,12 +194,15 @@ internal sealed class LomCalculatorForm : Form
         _exportButton.Click += async (_, _) => await HandleExportAsync();
 
         actionFlow.Controls.Add(_importButton, 0, 0);
-        actionFlow.Controls.Add(_fileBadgeLabel, 1, 0);
-        actionFlow.Controls.Add(sortLabel, 2, 0);
-        actionFlow.Controls.Add(_sortComboBox, 3, 0);
-        actionFlow.Controls.Add(_recalculateButton, 4, 0);
-        actionFlow.Controls.Add(_exportButton, 5, 0);
-        actionBar.Controls.Add(actionFlow);
+        actionFlow.Controls.Add(_downloadTemplateButton, 1, 0);
+        actionFlow.Controls.Add(sortLabel, 3, 0);
+        actionFlow.Controls.Add(_sortComboBox, 4, 0);
+        actionFlow.Controls.Add(_recalculateButton, 5, 0);
+        actionFlow.Controls.Add(_exportButton, 6, 0);
+
+        actionBarStack.Controls.Add(actionFlow, 0, 0);
+        actionBarStack.Controls.Add(_fileBadgeLabel, 0, 1);
+        actionBar.Controls.Add(actionBarStack);
 
         // 2. Metrics & color legend bar
         var metricsBar = new TableLayoutPanel
@@ -311,6 +336,25 @@ internal sealed class LomCalculatorForm : Form
             Margin = new Padding(0, 2, 0, 2)
         };
         btn.FlatAppearance.BorderSize = 0;
+        return btn;
+    }
+
+    private static Button CreateSecondaryButton(string text)
+    {
+        var btn = new Button
+        {
+            Text = text,
+            AutoSize = true,
+            MinimumSize = new Size(168, 36),
+            BackColor = Color.White,
+            ForeColor = Color.FromArgb(31, 41, 55),
+            FlatStyle = FlatStyle.Flat,
+            Cursor = Cursors.Hand,
+            Font = new Font("Segoe UI Semibold", 9.5f, FontStyle.Bold),
+            Margin = new Padding(0, 2, 0, 2)
+        };
+        btn.FlatAppearance.BorderColor = Color.FromArgb(209, 213, 219);
+        btn.FlatAppearance.BorderSize = 1;
         return btn;
     }
 
@@ -463,6 +507,63 @@ internal sealed class LomCalculatorForm : Form
         SortMode = DataGridViewColumnSortMode.NotSortable,
         DefaultCellStyle = new DataGridViewCellStyle { Alignment = alignment }
     };
+
+    private async Task HandleDownloadTemplateAsync()
+    {
+        if (_isBusy) return;
+
+        using var saveDialog = new SaveFileDialog
+        {
+            Title = "Download LOM Excel Template",
+            Filter = "Excel Workbook (*.xlsx)|*.xlsx",
+            FilterIndex = 1,
+            DefaultExt = ".xlsx",
+            FileName = "LOM_Attendance_Template.xlsx",
+            OverwritePrompt = true,
+            RestoreDirectory = true
+        };
+
+        if (saveDialog.ShowDialog(this) != DialogResult.OK)
+        {
+            return;
+        }
+
+        string destinationPath = saveDialog.FileName;
+        if (ExportPathGuard.IsSameFilePath(_currentBatch?.SourceFilePath, destinationPath))
+        {
+            MessageBox.Show(
+                this,
+                "Lector Tools never overwrites the currently loaded source file.\n\nPlease choose a different filename or folder for the Excel template.",
+                "Source File Protected",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
+            return;
+        }
+
+        try
+        {
+            SetBusy(true, $"Generating Excel template '{Path.GetFileName(destinationPath)}'...");
+            await _templateGenerator.GenerateTemplateAsync(destinationPath);
+            SetBusy(false, $"Saved Excel template to '{destinationPath}'.");
+
+            MessageBox.Show(
+                this,
+                $"Excel template saved successfully:\n{destinationPath}\n\nOpen the file in Excel, fill in the 'Attendance' worksheet (refer to the 'Instructions' sheet for guidance), and click 'Import File (.xlsx / .csv)' when ready.",
+                "Template Downloaded",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            SetBusy(false, "Template download failed.");
+            MessageBox.Show(
+                this,
+                $"Failed to generate Excel template:\n\n{ex.Message}",
+                "Template Error",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+        }
+    }
 
     private async Task HandleImportAsync()
     {
@@ -1010,6 +1111,7 @@ internal sealed class LomCalculatorForm : Form
         _progressBar.Visible = busy;
         _statusLabel.Text = statusMessage;
         _importButton.Enabled = !busy;
+        _downloadTemplateButton.Enabled = !busy;
         _sortComboBox.Enabled = !busy;
         _recalculateButton.Enabled = !busy && _currentBatch is not null;
         _exportButton.Enabled = !busy && _currentResult is { IsValid: true };

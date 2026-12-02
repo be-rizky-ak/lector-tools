@@ -63,7 +63,7 @@ public sealed class ExcelImportAndExportTests : IDisposable
             dataSheet.Cell(3, 2).Value = new DateTime(2026, 5, 3);
             dataSheet.Cell(3, 3).Value = "17.00";
             dataSheet.Cell(3, 4).Value = "Andi";
-            dataSheet.Cell(3, 8).Value = "K: Maria";
+            dataSheet.Cell(3, 8).Value = "Maria";
             dataSheet.Cell(3, 9).Value = "Mendadak sakit";
             dataSheet.Cell(3, 10).Value = "St. Paulus";
 

@@ -61,7 +61,17 @@ internal sealed class WorksheetSelectorDialog : Form
 
         if (_worksheetListBox.Items.Count > 0)
         {
-            _worksheetListBox.SelectedIndex = 0;
+            int preferredIndex = 0;
+            for (int i = 0; i < worksheetNames.Count; i++)
+            {
+                if (!string.Equals(worksheetNames[i], "Instructions", StringComparison.OrdinalIgnoreCase))
+                {
+                    preferredIndex = i;
+                    break;
+                }
+            }
+
+            _worksheetListBox.SelectedIndex = preferredIndex;
         }
 
         _worksheetListBox.DoubleClick += (_, _) => ConfirmSelection();

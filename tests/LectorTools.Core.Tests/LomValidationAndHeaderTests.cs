@@ -260,7 +260,7 @@ public sealed class LomValidationAndHeaderTests
                 Date = "2026-05-03",
                 Time = "17:00",
                 Lector = "Rina",
-                EmptySlot = "K: Maria",
+                EmptySlot = "Maria",
                 CoveredBy = "Siti"
             });
 
@@ -277,6 +277,51 @@ public sealed class LomValidationAndHeaderTests
         Assert.Contains(
             result.Errors,
             e => e.SourceRowNumber == 9 && e.FieldName == "covered_by");
+    }
+
+    [Theory]
+    [InlineData("K: Andi")]
+    [InlineData("K: Budi")]
+    [InlineData("k: maria")]
+    [InlineData("K - Andi")]
+    [InlineData("Kosong: Maria")]
+    [InlineData("Kosong - Maria")]
+    [InlineData("Empty: Andi")]
+    [InlineData("Covered by: Maria")]
+    [InlineData("Cover: Siti")]
+    [InlineData("Penutup: Budi")]
+    [InlineData("-")]
+    [InlineData("--")]
+    [InlineData("?")]
+    [InlineData("N/A")]
+    [InlineData("None")]
+    [InlineData("TBD")]
+    [InlineData("Tidak ada")]
+    [InlineData("Tidak hadir")]
+    [InlineData("Absent")]
+    [InlineData("123")]
+    [InlineData("Andi (sakit)")]
+    public void PrefixedOrArbitraryNonNameEmptySlotValues_AreRejectedDuringValidation(string invalidEmptySlotValue)
+    {
+        SlotImportBatch batch = CreateBatch(new RawSlotImportRow
+        {
+            SourceRowNumber = 4,
+            Day = "Sunday",
+            Date = "2026-05-10",
+            Time = "07:00",
+            Lector = "Rina",
+            IsPresent = "No",
+            EmptySlot = invalidEmptySlotValue
+        });
+
+        LomCalculationResult calcResult = _calculator.Calculate(batch);
+
+        Assert.False(calcResult.IsValid);
+        Assert.Empty(calcResult.Summaries);
+        Assert.Empty(calcResult.Details);
+        ValidationError error = Assert.Single(calcResult.ValidationErrors);
+        Assert.Equal(4, error.SourceRowNumber);
+        Assert.Equal("empty_slot", error.FieldName);
     }
 
     [Fact]

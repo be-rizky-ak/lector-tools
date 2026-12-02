@@ -61,6 +61,16 @@ public interface IReportExporter
 }
 
 /// <summary>
+/// Generates a standardized downloadable LOM attendance Excel template (.xlsx).
+/// </summary>
+public interface ILomTemplateGenerator
+{
+    Task GenerateTemplateAsync(
+        string destinationFilePath,
+        CancellationToken cancellationToken = default);
+}
+
+/// <summary>
 /// Loads and saves local application settings.
 /// </summary>
 public interface ISettingsService

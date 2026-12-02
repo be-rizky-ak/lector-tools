@@ -13,8 +13,8 @@ Every valid attendance row represents a single scheduled lector slot at a specif
 | **1. Present** | `is_present == true` and no swap, substitute, or empty indicators | **`+1`** | — | Assigned: `Present Points` (`+1`) |
 | **2. Swap (`T` / Tukar)** | Valid incoming lector in `swap_with` (`is_present` blank/`false`/`T`) | **`0`** | **`+1`** | Incoming: `Swap Points` (`+1`) |
 | **3. Substitute (`G` / Ganti)** | Valid incoming lector in `substitute` (`is_present` blank/`false`/`G`) | **`0`** | **`+2`** | Incoming: `Substitute Points` (`+2`) |
-| **4a. Empty Without Cover (`K` / Kosong)** | Unfilled marker in `empty_slot` (or `K` in `is_present`) with no covering lector | **`-1`** | — | Assigned: `Empty Penalty` (`-1`) |
-| **4b. Empty With Cover** | Empty slot covered by another lector (via `empty_slot` name / `K: <Name>` / `covered_by`) | **`-1`** | **`+3`** | Assigned: `Empty Penalty` (`-1`); Covering: `Coverage Bonus` (`+3`) |
+| **4a. Empty Without Cover** | Blank `empty_slot` when absent (or bare unfilled marker `K` / `Kosong` with no covering lector) | **`-1`** | — | Assigned: `Empty Penalty` (`-1`) |
+| **4b. Empty With Cover** | Covering lector's name entered directly in `empty_slot` (e.g., `Andi`, `Maria` — without `K:` prefix) or in optional `covered_by` | **`-1`** | **`+3`** | Assigned: `Empty Penalty` (`-1`); Covering: `Coverage Bonus` (`+3`) |
 | **5. No Attendance / Blank Status** | `is_present` is `false` or blank (`null`) AND `swap_with`, `substitute`, `empty_slot`, and `covered_by` are all empty | **`-1`** | — | Assigned: `Empty Penalty` (`-1`) |
 
 ### Total Points Formula
@@ -70,7 +70,7 @@ Validation runs across all rows before calculation. If **any** validation error 
 4. **Missing or Ambiguous Incoming / Covering Lector (`Row N`)**:
    - `swap_with` contains only a marker (`T`, `Tukar`, `T:`, `Yes`, `1`) without a name, or `is_present = T` while `swap_with` is blank.
    - `substitute` contains only a marker (`G`, `Ganti`, `G:`, `Yes`, `1`) without a name, or `is_present = G` while `substitute` is blank.
-   - `empty_slot` / `covered_by` has an incomplete cover prefix (`K:`, `Kosong -`) without a name.
+   - `empty_slot` / `covered_by` contains legacy prefixes (such as `K: Andi`, `Kosong - Maria`, `Covered by: Maria`), incomplete prefixes (`K:`), or arbitrary non-name placeholders/status text (`-`, `--`, `?`, `N/A`, `None`, `TBD`, `Tidak ada`, `Tidak hadir`, `Absent`, digits-only, etc.) instead of a valid covering lector name.
    - Multiple/ambiguous names separated by `/`, `,`, `;`, `&`, `+`, `|`, `?`, `atau`, `or`, `dan`, or `and` (e.g., `Budi / Andi`).
    - Conflicting covering lector names between `empty_slot` and `covered_by`.
 5. **Contradictory Status Indicators (`Row N`)**:
@@ -96,7 +96,7 @@ Suppose a parish imports the following 6 rows for May 2026 (with default `Ignore
 | 3 | Sunday | 2026-05-03 | 17:00 | Maria | Yes | | | |
 | 4 | Sunday | 2026-05-10 | 07:00 | Budi | No | Maria | | |
 | 5 | Sunday | 2026-05-10 | 09:00 | Andi | | | Siti | |
-| 6 | Sunday | 2026-05-17 | 07:00 | Andi | | | | K: Siti |
+| 6 | Sunday | 2026-05-17 | 07:00 | Andi | No | | | Siti |
 | 7 | Sunday | 2026-05-17 | 17:00 | EKA | Yes | | | |
 
 ### Resulting Per-Slot Breakdown

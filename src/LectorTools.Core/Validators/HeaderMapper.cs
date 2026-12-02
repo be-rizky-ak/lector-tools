@@ -151,7 +151,17 @@ public static class HeaderMapper
             sb.Length--;
         }
 
-        return sb.ToString();
+        string normalized = sb.ToString();
+        foreach (string suffix in new[] { "_required", "_optional", "_wajib", "_opsional" })
+        {
+            if (normalized.Length > suffix.Length &&
+                normalized.EndsWith(suffix, StringComparison.Ordinal))
+            {
+                return normalized[..^suffix.Length];
+            }
+        }
+
+        return normalized;
     }
 
     public static string GetCanonicalFieldName(CanonicalSlotField field) => field switch

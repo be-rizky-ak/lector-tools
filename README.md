@@ -9,6 +9,7 @@
 ### Active Modules
 - **Dashboard (`DashboardForm`)**: Clean, High-DPI aware launcher displaying available modules and application settings.
 - **LOM Calculator (`LomCalculatorForm`)**:
+  - **Downloadable Excel Template**: One-click **Download Excel Template** generates a pre-formatted `.xlsx` workbook (`Attendance` + `Instructions` sheets) with required vs. optional column styling and valid example rows ready for Excel and direct import.
   - **Import**: Supports `.xlsx` workbooks (including multi-worksheet selection prompt) and UTF-8 `.csv` files with flexible English and Indonesian column headers.
   - **Strict Row-Numbered Validation**: Detects missing required fields, invalid dates/times, bare or ambiguous incoming lector names, and contradictory status indicators before any calculation runs—preventing silent miscalculations.
   - **Summary Ranking View**: Aggregates monthly `Present Points`, `Swap Points`, `Substitute Points`, `Empty Penalty`, `Coverage Bonus`, and `Total Points` with competition ranking, sorting (`Total Points` high/low or `Lector` A–Z), and visual highlighting for highest, lowest, and negative scores.

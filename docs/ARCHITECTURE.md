@@ -23,6 +23,7 @@ LectorTools.UI  (net10.0-windows, WinForms)
 ### `src/LectorTools.Infrastructure` (`net10.0`)
 - **Responsibility**: Implements file and persistence contracts defined in `LectorTools.Core.Interfaces`:
   - `Excel/ExcelAttendanceReader`: Lists worksheet names (`GetWorksheetNamesAsync`) and reads `.xlsx` sheets via `ClosedXML` (`FileShare.ReadWrite` stream access), normalizing Excel native `DateTime`, `TimeSpan`, OADate serial numbers, fractional day times, booleans, and text cells into `SlotImportBatch`.
+  - `Excel/ExcelTemplateGenerator`: Generates the standardized 2-worksheet LOM input template (`Attendance` + `Instructions`) via `ClosedXML` with visually distinct Required vs. Optional headers, 5 valid example rows, formatted `yyyy-MM-dd` dates and `HH:mm` times, and headless-Linux-safe column sizing.
   - `Csv/CsvAttendanceReader` & `CsvSerializer`: Native UTF-8 RFC 4180 state-machine parser and writer supporting quoted commas, escaped quotes (`""`), multiline fields, UTF-8 BOM detection, and semicolon-delimiter fallback when no commas appear in the header.
   - `Export/ExcelReportExporter`: Generates formatted 3-worksheet `.xlsx` reports (`Summary`, `Details`, `Source Data`) with bold headers, frozen row 1, AutoFilter, adjusted column widths, `yyyy-MM-dd` dates, `HH:mm` times, and soft red highlighting on negative point cells.
   - `Export/CsvReportExporter`: Writes UTF-8 `.csv` Summary and Per-Slot Details exports.

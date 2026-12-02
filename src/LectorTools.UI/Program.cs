@@ -26,6 +26,7 @@ internal static class Program
         var calculator = new LomCalculator(validator);
         var excelExporter = new ExcelReportExporter();
         var csvExporter = new CsvReportExporter();
+        var templateGenerator = new ExcelTemplateGenerator();
 
         using var dashboard = new DashboardForm(
             settingsService,
@@ -33,7 +34,8 @@ internal static class Program
             csvReader,
             calculator,
             excelExporter,
-            csvExporter);
+            csvExporter,
+            templateGenerator);
 
         Application.Run(dashboard);
     }

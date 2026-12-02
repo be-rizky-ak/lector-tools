@@ -26,9 +26,12 @@ Concise architectural invariants, domain guardrails, and verification commands f
   - Present: `+1` (`PresentPoints`)
   - Swap (`T` / `Tukar`): `0` assigned, `+1` incoming (`SwapPoints`)
   - Substitute (`G` / `Ganti`): `0` assigned, `+2` incoming (`SubstitutePoints`)
-  - Empty without cover (`K` / `Kosong`): `-1` assigned (`EmptyPenalty`)
-  - Empty with cover: `-1` assigned (`EmptyPenalty`), `+3` covering lector (`CoverageBonus`)
+  - Empty without cover (blank `empty_slot` when absent, or bare `K` / `Kosong` marker): `-1` assigned (`EmptyPenalty`), `0` coverage bonus
+  - Empty with cover (covering lector's name entered directly in `empty_slot`, e.g., `Andi`): `-1` assigned (`EmptyPenalty`), `+3` covering lector (`CoverageBonus`)
   - No attendance / blank status: `-1` assigned (`EmptyPenalty`)
+- **Spreadsheet Input & Excel Template Conventions**:
+  - Canonical 9 input columns in `ExcelTemplateGenerator` (`Attendance` sheet): `day`, `date`, `time`, `lector` (Required) and `is_present`, `swap_with`, `substitute`, `empty_slot`, `notes` (Optional), accompanied by an `Instructions` sheet.
+  - **`empty_slot` Direct-Name Rule**: `empty_slot` stores the covering lector's name directly (e.g., `Andi`, `Budi`) without any `K:` prefix; blank `empty_slot` means no covering lector (no `+3` bonus). Legacy prefixed values (`K: Andi`, `Kosong - Maria`, etc.) and arbitrary non-name placeholders (`-`, `?`, `N/A`, `None`, `TBD`, `Tidak hadir`, etc.) must be rejected during validation rather than misparsed as lector names.
 - **Validation Before Calculation**:
   - `LomCalculator.Calculate` always validates via `ILomRecordValidator` first and refuses to compute `Summaries` or `Details` when `ValidationErrors` is non-empty.
   - All validation messages must preserve accurate 1-based `SourceRowNumber` values (`Row N: ...`).
