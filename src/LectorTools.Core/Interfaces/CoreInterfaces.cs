@@ -121,3 +121,20 @@ public interface IScheduleExporter
         string destinationFilePath,
         CancellationToken cancellationToken = default);
 }
+
+/// <summary>
+/// Loads the normalized offline Indonesian Catholic liturgical reading database.
+/// </summary>
+public interface ILiturgicalReadingRepository
+{
+    LiturgicalDatabase LoadDatabase();
+}
+
+/// <summary>
+/// Resolves Indonesian Catholic liturgical readings (Scripture references and titles only)
+/// for a given Mass date and MassType (including Saturday Vigil mapping and solemnity overrides).
+/// </summary>
+public interface ILiturgicalReadingService
+{
+    LiturgicalReadingResolution ResolveReading(DateOnly massDate, MassType massType);
+}
