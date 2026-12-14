@@ -20,7 +20,12 @@ internal sealed class ScheduleGeneratorForm : Form
     private static readonly Color ErrorRowTint = Color.FromArgb(254, 226, 226);
     private static readonly Color ErrorTextColor = Color.FromArgb(153, 27, 27);
     private static readonly Color SuccessTextColor = Color.FromArgb(21, 128, 61);
+    private static readonly Color EditedTextColor = Color.FromArgb(29, 78, 216);
+    private static readonly Color MutedTextColor = Color.FromArgb(107, 114, 128);
     private static readonly Color MutedRowTint = Color.FromArgb(243, 244, 246);
+
+    private const int DailyReadingTitleColIndex = 5;
+    private const int DailyReadingStatusColIndex = 6;
 
     private readonly ISchedulerTemplateGenerator _templateGenerator;
     private readonly ISchedulerInputReader _inputReader;
@@ -333,6 +338,10 @@ internal sealed class ScheduleGeneratorForm : Form
         _diagnosticsTab = new TabPage("Validation & Warnings");
 
         _dailyGrid = CreateReadOnlyGrid();
+        _dailyGrid.ReadOnly = false;
+        _dailyGrid.EditMode = DataGridViewEditMode.EditOnKeystrokeOrF2;
+        _dailyGrid.SelectionMode = DataGridViewSelectionMode.CellSelect;
+        _dailyGrid.CellEndEdit += HandleDailyGridCellEndEdit;
         _weeklyGrid = CreateReadOnlyGrid();
         _summaryGrid = CreateReadOnlyGrid();
         _diagnosticsGrid = CreateReadOnlyGrid();
@@ -608,12 +617,28 @@ internal sealed class ScheduleGeneratorForm : Form
                     daily.Slot.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                     daily.Slot.Time,
                     daily.LectorName ?? "(Unfilled)",
+                    daily.ReadingTitle ?? string.Empty,
+                    FormatReadingStatus(daily.ReadingStatus),
                     daily.PreferenceScore);
+
+                DataGridViewRow row = _dailyGrid.Rows[rowIdx];
+                row.Tag = daily;
+                ApplyReadingStatusCellStyle(row.Cells[DailyReadingStatusColIndex], daily.ReadingStatus);
+
+                if (daily.LiturgicalReading is { IsAvailable: true } res)
+                {
+                    row.Cells[DailyReadingTitleColIndex].ToolTipText =
+                        $"{res.LiturgicalSeason}\n" +
+                        $"Bacaan I: {res.BacaanPertama}\n" +
+                        $"Mazmur: {res.MazmurTanggapan}\n" +
+                        (string.IsNullOrWhiteSpace(res.BacaanKedua) ? string.Empty : $"Bacaan II: {res.BacaanKedua}\n") +
+                        $"Injil: {res.BacaanInjil}";
+                }
 
                 if (!daily.IsFilled)
                 {
-                    _dailyGrid.Rows[rowIdx].DefaultCellStyle.BackColor = WarningRowTint;
-                    _dailyGrid.Rows[rowIdx].DefaultCellStyle.ForeColor = WarningTextColor;
+                    row.DefaultCellStyle.BackColor = WarningRowTint;
+                    row.DefaultCellStyle.ForeColor = WarningTextColor;
                 }
             }
 
@@ -625,7 +650,8 @@ internal sealed class ScheduleGeneratorForm : Form
                     weekly.Slot.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                     weekly.Slot.Time,
                     weekly.Lector1Name ?? "(Unfilled)",
-                    weekly.Lector2Name ?? "(Unfilled)");
+                    weekly.Lector2Name ?? "(Unfilled)",
+                    weekly.ReadingTitle ?? string.Empty);
 
                 if (!weekly.IsFullyFilled)
                 {
@@ -706,6 +732,9 @@ internal sealed class ScheduleGeneratorForm : Form
         {
             return;
         }
+
+        // Commit any in-progress manual edit in the Daily Schedule grid before exporting
+        _dailyGrid.EndEdit();
 
         string defaultName = _currentResult.CycleConfig.Mode == ScheduleCycleMode.CalendarMonth
             ? $"Duty_Schedule_{_currentResult.CycleConfig.Year:D4}-{_currentResult.CycleConfig.Month:D2}.xlsx"
@@ -894,6 +923,45 @@ internal sealed class ScheduleGeneratorForm : Form
         };
     }
 
+    private void HandleDailyGridCellEndEdit(object? sender, DataGridViewCellEventArgs e)
+    {
+        if (e.RowIndex < 0 || e.ColumnIndex != DailyReadingTitleColIndex)
+        {
+            return;
+        }
+
+        DataGridViewRow row = _dailyGrid.Rows[e.RowIndex];
+        if (row.Tag is not DailyScheduleAssignment daily)
+        {
+            return;
+        }
+
+        string? editedText = row.Cells[DailyReadingTitleColIndex].Value?.ToString();
+        daily.ApplyManualReadingTitle(editedText);
+
+        row.Cells[DailyReadingTitleColIndex].Value = daily.ReadingTitle ?? string.Empty;
+        DataGridViewCell statusCell = row.Cells[DailyReadingStatusColIndex];
+        statusCell.Value = FormatReadingStatus(daily.ReadingStatus);
+        ApplyReadingStatusCellStyle(statusCell, daily.ReadingStatus);
+    }
+
+    private static string FormatReadingStatus(ReadingTitleStatus status) => status switch
+    {
+        ReadingTitleStatus.Auto => "Auto",
+        ReadingTitleStatus.Edited => "Edited",
+        _ => "Unavailable"
+    };
+
+    private static void ApplyReadingStatusCellStyle(DataGridViewCell cell, ReadingTitleStatus status)
+    {
+        cell.Style.ForeColor = status switch
+        {
+            ReadingTitleStatus.Auto => SuccessTextColor,
+            ReadingTitleStatus.Edited => EditedTextColor,
+            _ => MutedTextColor
+        };
+    }
+
     private static void ConfigureDailyGrid(DataGridView grid)
     {
         grid.Columns.Add("Week", "Week");
@@ -901,14 +969,23 @@ internal sealed class ScheduleGeneratorForm : Form
         grid.Columns.Add("Date", "Date");
         grid.Columns.Add("Time", "Time");
         grid.Columns.Add("Lector", "Lector");
+        grid.Columns.Add("ReadingTitle", "Reading Title (Editable)");
+        grid.Columns.Add("ReadingStatus", "Reading");
         grid.Columns.Add("PrefScore", "Include Score");
 
-        grid.Columns[0].FillWeight = 10;
-        grid.Columns[1].FillWeight = 15;
-        grid.Columns[2].FillWeight = 18;
-        grid.Columns[3].FillWeight = 12;
-        grid.Columns[4].FillWeight = 33;
-        grid.Columns[5].FillWeight = 12;
+        foreach (DataGridViewColumn col in grid.Columns)
+        {
+            col.ReadOnly = col.Index != DailyReadingTitleColIndex;
+        }
+
+        grid.Columns[0].FillWeight = 6;
+        grid.Columns[1].FillWeight = 9;
+        grid.Columns[2].FillWeight = 11;
+        grid.Columns[3].FillWeight = 8;
+        grid.Columns[4].FillWeight = 18;
+        grid.Columns[5].FillWeight = 31;
+        grid.Columns[6].FillWeight = 9;
+        grid.Columns[7].FillWeight = 8;
     }
 
     private static void ConfigureWeeklyGrid(DataGridView grid)
@@ -919,13 +996,15 @@ internal sealed class ScheduleGeneratorForm : Form
         grid.Columns.Add("Time", "Time");
         grid.Columns.Add("Lector1", "Lector 1");
         grid.Columns.Add("Lector2", "Lector 2");
+        grid.Columns.Add("ReadingTitle", "Sunday / Vigil Reading");
 
-        grid.Columns[0].FillWeight = 10;
-        grid.Columns[1].FillWeight = 14;
-        grid.Columns[2].FillWeight = 16;
-        grid.Columns[3].FillWeight = 12;
-        grid.Columns[4].FillWeight = 24;
-        grid.Columns[5].FillWeight = 24;
+        grid.Columns[0].FillWeight = 7;
+        grid.Columns[1].FillWeight = 10;
+        grid.Columns[2].FillWeight = 12;
+        grid.Columns[3].FillWeight = 8;
+        grid.Columns[4].FillWeight = 17;
+        grid.Columns[5].FillWeight = 17;
+        grid.Columns[6].FillWeight = 29;
     }
 
     private static void ConfigureSummaryGrid(DataGridView grid)

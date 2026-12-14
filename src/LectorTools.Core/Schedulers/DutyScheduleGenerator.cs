@@ -14,10 +14,14 @@ namespace LectorTools.Core.Schedulers;
 public sealed class DutyScheduleGenerator : IScheduleGenerator
 {
     private readonly ISchedulerInputValidator _validator;
+    private readonly ILiturgicalReadingService? _liturgicalReadingService;
 
-    public DutyScheduleGenerator(ISchedulerInputValidator? validator = null)
+    public DutyScheduleGenerator(
+        ISchedulerInputValidator? validator = null,
+        ILiturgicalReadingService? liturgicalReadingService = null)
     {
         _validator = validator ?? new ScheduleInputValidator();
+        _liturgicalReadingService = liturgicalReadingService;
     }
 
     public ScheduleGenerationResult Generate(
@@ -337,9 +341,34 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
         var includeHitsByLector = lectors.ToDictionary(l => l.LectorId, _ => 0);
         var prefScoreByLector = lectors.ToDictionary(l => l.LectorId, _ => 0);
 
+        var readingCache = new Dictionary<(DateOnly Date, MassType Type), LiturgicalReadingResolution>();
+
+        LiturgicalReadingResolution? ResolveSlotReading(MassSlot slot)
+        {
+            if (_liturgicalReadingService is null)
+            {
+                return null;
+            }
+
+            var key = (slot.Date, slot.MassType);
+            if (!readingCache.TryGetValue(key, out LiturgicalReadingResolution? resolved))
+            {
+                resolved = _liturgicalReadingService.ResolveReading(slot.Date, slot.MassType);
+                readingCache[key] = resolved;
+            }
+
+            return resolved;
+        }
+
         var dailyAssignments = new List<DailyScheduleAssignment>(dailySlots.Count);
         foreach (MassSlot slot in dailySlots)
         {
+            LiturgicalReadingResolution? reading = ResolveSlotReading(slot);
+            string? readingTitle = reading is { IsAvailable: true } ? reading.ReadingTitle : null;
+            ReadingTitleStatus readingStatus = reading is { IsAvailable: true }
+                ? ReadingTitleStatus.Auto
+                : ReadingTitleStatus.Unavailable;
+
             if (dailyAssignedLectorBySlot.TryGetValue(slot.SlotId, out int lectorId))
             {
                 LectorProfile lector = lectorsById[lectorId];
@@ -355,14 +384,20 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
                     Slot = slot,
                     LectorId = lectorId,
                     LectorName = lector.Name,
-                    PreferenceScore = score
+                    PreferenceScore = score,
+                    ReadingTitle = readingTitle,
+                    ReadingStatus = readingStatus,
+                    LiturgicalReading = reading
                 });
             }
             else
             {
                 dailyAssignments.Add(new DailyScheduleAssignment
                 {
-                    Slot = slot
+                    Slot = slot,
+                    ReadingTitle = readingTitle,
+                    ReadingStatus = readingStatus,
+                    LiturgicalReading = reading
                 });
             }
         }
@@ -370,6 +405,7 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
         var weeklyAssignments = new List<WeeklyScheduleAssignment>(weeklySlots.Count);
         foreach (MassSlot slot in weeklySlots)
         {
+            LiturgicalReadingResolution? reading = ResolveSlotReading(slot);
             List<int> assignedIds = weeklyAssignedLectorsBySlot[slot.SlotId]
                 .OrderBy(id => id)
                 .ToList();
@@ -411,7 +447,8 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
                 Lector1PreferenceScore = l1Score,
                 Lector2Id = l2Id,
                 Lector2Name = l2Name,
-                Lector2PreferenceScore = l2Score
+                Lector2PreferenceScore = l2Score,
+                LiturgicalReading = reading
             });
         }
 

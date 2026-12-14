@@ -88,7 +88,7 @@ public sealed class ExcelScheduleExporter : IScheduleExporter
                 lectorCell.Style.Fill.BackgroundColor = UnfilledCellFill;
             }
 
-            ws.Cell(rowIdx, 5).Value = string.Empty; // Reserved for manual scripture reading title entry
+            ws.Cell(rowIdx, 5).Value = item.ReadingTitle ?? string.Empty;
             rowIdx++;
         }
 

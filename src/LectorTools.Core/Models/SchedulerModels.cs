@@ -272,6 +272,46 @@ public sealed class DailyScheduleAssignment
     public string? LectorName { get; init; }
     public int PreferenceScore { get; init; }
     public bool IsFilled => !string.IsNullOrWhiteSpace(LectorName);
+
+    /// <summary>
+    /// Auto-populated Indonesian liturgical reading title (or null/blank when unavailable),
+    /// editable by the coordinator in the preview grid before Excel export.
+    /// </summary>
+    public string? ReadingTitle { get; set; }
+
+    /// <summary>
+    /// Tracks whether ReadingTitle was auto-populated, manually edited, or unavailable.
+    /// </summary>
+    public ReadingTitleStatus ReadingStatus { get; set; } = ReadingTitleStatus.Unavailable;
+
+    /// <summary>
+    /// Full liturgical resolution metadata (season, celebration, Scripture references, availability).
+    /// </summary>
+    public LiturgicalReadingResolution? LiturgicalReading { get; init; }
+
+    /// <summary>
+    /// Applies a coordinator's manual edit to ReadingTitle and updates ReadingStatus accordingly.
+    /// </summary>
+    public void ApplyManualReadingTitle(string? manualTitle)
+    {
+        string? normalized = string.IsNullOrWhiteSpace(manualTitle) ? null : manualTitle.Trim();
+        ReadingTitle = normalized;
+
+        string? autoTitle = LiturgicalReading is { IsAvailable: true }
+            ? LiturgicalReading.ReadingTitle
+            : null;
+
+        if (string.Equals(normalized, autoTitle, StringComparison.Ordinal))
+        {
+            ReadingStatus = autoTitle is not null
+                ? ReadingTitleStatus.Auto
+                : ReadingTitleStatus.Unavailable;
+        }
+        else
+        {
+            ReadingStatus = ReadingTitleStatus.Edited;
+        }
+    }
 }
 
 /// <summary>
@@ -287,6 +327,15 @@ public sealed class WeeklyScheduleAssignment
     public string? Lector2Name { get; init; }
     public int Lector2PreferenceScore { get; init; }
     public bool IsFullyFilled => !string.IsNullOrWhiteSpace(Lector1Name) && !string.IsNullOrWhiteSpace(Lector2Name);
+
+    /// <summary>
+    /// Resolved Sunday / Vigil liturgical reading metadata for preview visibility.
+    /// </summary>
+    public LiturgicalReadingResolution? LiturgicalReading { get; init; }
+
+    public string? ReadingTitle => LiturgicalReading is { IsAvailable: true }
+        ? LiturgicalReading.ReadingTitle
+        : null;
 }
 
 /// <summary>
