@@ -90,6 +90,7 @@ public static class HeaderMapper
             ["pengganti"] = CanonicalSlotField.Substitute,
             ["digantikan"] = CanonicalSlotField.Substitute,
             ["digantikan_oleh"] = CanonicalSlotField.Substitute,
+            ["substituted"] = CanonicalSlotField.Substitute,
             ["substituted_by"] = CanonicalSlotField.Substitute,
 
             // EmptySlot
