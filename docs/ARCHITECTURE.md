@@ -14,7 +14,7 @@ LectorTools.UI  (net10.0-windows, WinForms)
 ```
 
 ### `src/LectorTools.Core` (`net10.0`)
-- **Responsibility**: Canonical domain models, header alias mapping (`HeaderMapper`), field value normalization (`SlotValueParser`), row-numbered validation (`LomRecordValidator`, `ScheduleInputValidator`), LOM point calculation & competition ranking (`LomCalculator`), liturgical Mass slot generation (`MassSlotGenerator`), automated two-phase duty scheduling (`DutyScheduleGenerator` / `IScheduleGenerator`), and service contracts (`Interfaces/`).
+- **Responsibility**: Canonical domain models, header alias mapping (`HeaderMapper`), field value normalization (`SlotValueParser`), row-numbered validation (`LomRecordValidator`, `ScheduleInputValidator`), LOM point calculation & competition ranking (`LomCalculator`), Indonesian Catholic liturgical calendar resolution & reading lookup (`LiturgicalCalendarResolver`, `LiturgicalReadingService`), liturgical Mass slot generation (`MassSlotGenerator`), automated two-phase duty scheduling (`DutyScheduleGenerator` / `IScheduleGenerator`), and service contracts (`Interfaces/`).
 - **Strict Invariants**:
   - Zero third-party NuGet packages.
   - Zero references to `System.Windows.Forms`, `ClosedXML`, `LectorTools.Infrastructure`, or `LectorTools.UI`.
@@ -32,6 +32,7 @@ LectorTools.UI  (net10.0-windows, WinForms)
   - `Export/CsvReportExporter`: Writes UTF-8 `.csv` Summary and Per-Slot Details exports.
   - `Export/ExportPathGuard`: Enforces path normalization checks so exports never overwrite the currently loaded source file.
   - `Configuration/JsonSettingsService`: Reads and atomically writes `AppSettings` using `System.Text.Json`.
+  - `Liturgical/JsonLiturgicalReadingRepository`: Loads `Data/Liturgical/liturgical-calendar.json`, `sunday-readings.json`, and `weekday-readings.json` via `System.Text.Json` (zero extra NuGet packages) from `AppContext.BaseDirectory` with thread-safe lazy caching. Bundled alongside `LectorTools.exe` on `win-x64` single-file publish (`ExcludeFromSingleFile="true"`) so the feature works 100% offline.
 
 ### `src/LectorTools.UI` (`net10.0-windows`)
 - **Responsibility**: High-DPI Windows Forms presentation layer:
@@ -61,6 +62,12 @@ LectorTools.UI  (net10.0-windows, WinForms)
    - Within each slot, eligible lectors are ranked deterministically by: (1) highest summed `include` score, (2) fewest duties of that mass type, (3) fewest total duties, (4) not already assigned on the same date, (5) lowest `lector_id`.
 4. **Unfillable Slots & Infeasible Quotas**:
    - Hard `"exclude"` constraints and `lector_1 != lector_2` are **never** violated. When no eligible lector exists for a slot position or a minimum quota cannot be met, the position is left blank and an explicit `ScheduleWarning` is emitted for coordinator review.
+5. **Offline Liturgical Reading Resolution (`LiturgicalCalendarResolver` & `LiturgicalReadingService`)**:
+   - **Liturgical Year Boundary**: Computed from the **First Sunday of Advent** (4th Sunday before December 25, falling Nov 27–Dec 3), never January 1. Sunday cycle (`A`/`B`/`C`) = `liturgicalYear % 3` (`1→A`, `2→B`, `0→C`); Weekday cycle (`I`/`II`) = `odd→I`, `even→II`.
+   - **KWI Calendar Rules**: Computes Easter via Meeus-Jones-Butcher Computus; applies Indonesian KWI rules (Epiphany on Sunday Jan 2–8, Ascension on Thursday Easter+39, Corpus Christi on Sunday Easter+63, *Hari Raya Kemerdekaan RI* on August 17, and Dec 8 Immaculate Conception transfer to Dec 9 when Dec 8 is Sunday in Advent).
+   - **MassType & Vigil Mapping**: `Harian` (Mon–Sat morning) resolves to the weekday/solemnity reading of `date`; Saturday `Mingguan` (evening Vigil) resolves to the Sunday reading of `date.AddDays(1)`; Sunday `Mingguan` resolves to the Sunday/solemnity reading of `date`.
+   - **Explicit Unavailable Handling**: Lookup checks verified `date_overrides` first, then `(liturgical_key, cycle)` / `(liturgical_key, "ALL")` in `sunday-readings.json` or `weekday-readings.json`. If absent, `IsAvailable = false` is returned and `DailyScheduleAssignment.ReadingTitle` stays `null`/blank (never writes `"Unavailable"` to Excel).
+   - **Solver Isolation**: `DutyScheduleGenerator` accepts an optional `ILiturgicalReadingService?` and attaches readings *after* assignment solving completes; lector assignment, quotas, eligibility, and request-solving logic are completely unaffected.
 
 ---
 

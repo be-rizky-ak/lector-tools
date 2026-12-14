@@ -176,9 +176,50 @@ Click **Download Excel Template** inside **Schedule Generator** to generate a 4-
 4. **`Instructions`**: Complete column reference, eligibility quota rules, and scheduling conventions.
 
 ### 7.2 Exported Schedule Workbook (`.xlsx`) — 4 Required Sheets
-1. **`schedule_harian`**: `day`, `date`, `time`, `lector`, `reading_title` (blank column reserved for manual scripture reading title entry).
+1. **`schedule_harian`**: `day`, `date`, `time`, `lector`, `reading_title` (auto-populated with verified Indonesian liturgical reading titles or coordinator manual edits; left blank when unavailable).
 2. **`schedule_mingguan`**: `day`, `date`, `time`, `lector_1`, `lector_2` (guaranteed `lector_1 != lector_2`).
 3. **`checklist_harian`**: `day`, `date`, `time`, `lector`, `present`, `swap`, `substituted`, `empty`, `notes` (post-Mass recording columns left blank).
 4. **`checklist_mingguan`**: `day`, `date`, `time`, `lector`, `present`, `swap`, `substituted`, `empty`, `notes` (expands each Weekly Mass slot into **2 rows**: one for `lector_1` and one for `lector_2`).
 
 All dates are formatted as `yyyy-MM-dd`, times as `HH:mm`, and day names in Indonesian (`Senin`–`Minggu`). Both `checklist_harian` and `checklist_mingguan` can be imported directly into **Module A (LOM Calculator)** without renaming any column headers.
+
+---
+
+## 8. Offline Indonesian Catholic Liturgical Reading Database (`Data/Liturgical/`)
+
+Bundled alongside `LectorTools.exe` under `Data/Liturgical/`, the offline database stores **only Scripture references and Indonesian liturgical titles** (never full Bible passages).
+
+### 8.1 Files & JSON Schema
+1. **`Data/Liturgical/liturgical-calendar.json`**:
+   - `schema_version`: Semantic version (`"1.0.0"`).
+   - `metadata`: `verified_year_range` (`"2024-2027"`), `sources` (name, URL, license/attribution), `coverage_notes`, and `known_gaps`.
+   - `seasons`: Indonesian season definitions (`Masa Adven`, `Masa Natal`, `Masa Prapaskah`, `Pekan Suci`, `Masa Paskah`, `Masa Biasa`).
+   - `fixed_celebrations`: Fixed solemnities and feasts (`month_day`, `liturgical_key`, `rank`, `overrides_ordinary_sunday`, `transfer_if_sunday`, `title_id`), including Indonesian KWI *Hari Raya Kemerdekaan Republik Indonesia* (`08-17`).
+   - `movable_feasts`: KWI movable feast rules relative to Easter Sunday and Christmas.
+   - `date_overrides`: Verified date-specific entries (`date`, `liturgical_key`, `liturgical_year`, `weekday_cycle`, `liturgical_season`, `celebration_title`, `bacaan_pertama`, `mazmur_tanggapan`, `bacaan_kedua`, `bacaan_injil`, `reading_title`, `source`) for proper readings of saints/feasts and transferred solemnities.
+2. **`Data/Liturgical/sunday-readings.json`**:
+   - Normalized Sunday, Solemnity, and Feast of the Lord entries keyed by `(liturgical_key, liturgical_year)` where `liturgical_year` is `"A"`, `"B"`, `"C"`, or `"ALL"` (cycle-invariant solemnities).
+3. **`Data/Liturgical/weekday-readings.json`**:
+   - Normalized Weekday entries keyed by `(liturgical_key, weekday_cycle)` where `weekday_cycle` is `"I"` or `"II"` (Ordinary Time Weeks 1–34) or `"ALL"` (Advent, Christmas, Lent, Holy Week, Easter weekdays).
+
+### 8.2 Reading Title Format
+Each record exposes a consistent `reading_title` formatted as:
+`"{celebration_title} ({bacaan_injil})"` (e.g., `Hari Minggu Adven I (Mat. 24:37-44)`, `Hari Raya Kemerdekaan Republik Indonesia (Mat. 22:15-21)`).
+
+### 8.3 Sources, Attribution & Licensing
+- **Primary Source**: **Iman Katolik — Penanggalan Liturgi KWI** (`https://www.imankatolik.or.id/kalender.php`)
+  - Attribution per site reuse terms: *"Diperkenankan untuk mengutip sebagian atau seluruhnya isi materi dengan mencantumkan sumber http://www.imankatolik.or.id/"*
+- **Cross-Check Reference**: **Roman Catholic Lectionary Reference (*Ordo Lectionum Missae*)** (`https://catholic-resources.org/Lectionary/`)
+  - Attribution per non-profit reuse terms: *"Material provided by Rev. Felix Just, S.J., at https://catholic-resources.org"*
+
+### 8.4 Coverage & Known Gaps
+- **Verified Coverage**: All 1,461 calendar days from **2024-01-01 through 2027-12-31**, covering all three Sunday cycles (**A, B, C**), both Weekday cycles (**I, II**), and all seasonal weekdays. Because the database is normalized by canonical liturgical key + cycle, dates in **2028+** also resolve automatically for all covered Sundays, solemnities, and weekdays.
+- **Known Gaps**:
+  - Optional local/diocesan saint memorials outside the general KWI calendar resolve to their verified seasonal/ferial readings unless added to `date_overrides`.
+  - In rare early/late Easter years outside 2024–2027, an Ordinary Time week number not occurring in 2024–2027 may be absent; in that case `LiturgicalReadingService` returns `IsAvailable = false` and leaves `reading_title` blank.
+
+### 8.5 Adding Future Liturgical Years (`2028+`)
+1. Verify any transferred solemnities or new KWI proper feast dates for the target year from `imankatolik.or.id/kalender.php` (Penanggalan Liturgi KWI).
+2. Add date-specific proper reading entries to `date_overrides` in `Data/Liturgical/liturgical-calendar.json` (and any previously unseen Ordinary Time week keys to `sunday-readings.json` / `weekday-readings.json`).
+3. Update `metadata.verified_year_range` in `Data/Liturgical/liturgical-calendar.json`.
+4. Run `dotnet test LectorTools.sln` to verify JSON deserialization and lookup coverage.

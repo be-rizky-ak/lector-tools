@@ -47,6 +47,12 @@ Concise architectural invariants, domain guardrails, and verification commands f
   - Hard `"exclude"` requests and `lector_1 != lector_2` must never be violated; unfillable slots emit warnings and remain blank.
   - Never include `Wilayah` anywhere in templates, examples, or documentation.
   - Exported `checklist_harian` and `checklist_mingguan` sheets (`day`, `date`, `time`, `lector`, `present`, `swap`, `substituted`, `empty`, `notes`) must remain directly importable into Module A (`ExcelAttendanceReader` + `LomCalculator`).
+- **Offline Indonesian Catholic Liturgical Database Guardrails**:
+  - **Store Scripture references and Indonesian liturgical titles ONLY** in `Data/Liturgical/*.json` — NEVER store full Bible passages, and NEVER fabricate or guess missing readings.
+  - Preserve source attributions (`imankatolik.or.id` KWI Penanggalan Liturgi & `catholic-resources.org/Lectionary/`) in `Data/Liturgical/liturgical-calendar.json` and documentation.
+  - Liturgical year transitions occur on the **First Sunday of Advent** (Nov 27–Dec 3), never January 1; Saturday `Harian` resolves to weekday readings while Saturday `Mingguan` resolves to Sunday Vigil readings of `date.AddDays(1)`.
+  - When a reading is unavailable, return `IsAvailable = false` and keep `DailyScheduleAssignment.ReadingTitle` blank (`null` / `""`) — never write placeholder text like `"Unavailable"` into exported Excel cells.
+  - Keep `Data/Liturgical/*.json` copied to output and publish directories (`ExcludeFromSingleFile="true"`) so single-file `win-x64` builds work 100% offline.
 
 ---
 

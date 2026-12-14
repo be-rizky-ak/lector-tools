@@ -115,12 +115,12 @@ Once all rows are valid (`Validation: Valid (0 Errors)`), inspect the three data
    - Click **Import Input Workbook (.xlsx)** and select your filled workbook.
    - Choose either **Month & Year** (generates all Daily and Weekly Mass slots for that calendar month) or **Start Date + Weeks** (generates exact 7-day weeks of 17 Daily + 6 Weekly slots = 29 assignments per week).
    - Click **Generate Schedule** whenever you change the cycle settings.
-4. **Review the 4 Preview Tabs**:
-   - **Daily Schedule**: Chronological preview of `schedule_harian` (Mon–Fri `05:30`/`06:00`/`17:30`, Sat `05:30`/`06:00`).
-   - **Weekly Schedule**: Chronological preview of `schedule_mingguan` (Sat `16:30`/`18:30`, Sun `07:00`/`09:00`/`16:30`/`18:30`) with two distinct lectors per Mass.
+4. **Review the 4 Preview Tabs & Edit Reading Titles**:
+   - **Daily Schedule**: Chronological preview of `schedule_harian` (Mon–Fri `05:30`/`06:00`/`17:30`, Sat `05:30`/`06:00`), with auto-populated Indonesian Catholic liturgical reading titles (`Reading Title (Editable)`) and a subtle `Reading` status indicator (`Auto`, `Edited`, or `Unavailable`). Hover over any auto-populated reading title to view the full Scripture references (`Bacaan I`, `Mazmur`, `Bacaan II`, `Injil`). Click any cell in the **Reading Title (Editable)** column to type a custom parish title — its status updates to `Edited` and is preserved when exporting. Unavailable dates remain blank so placeholder text is never written to Excel.
+   - **Weekly Schedule**: Chronological preview of `schedule_mingguan` (Sat `16:30`/`18:30`, Sun `07:00`/`09:00`/`16:30`/`18:30`) with two distinct lectors per Mass plus a read-only **Sunday / Vigil Reading** preview column (Saturday evening Masses automatically show the Vigil reading of the following Sunday).
    - **Duty Summary**: Per-lector audit of attendance eligibility, Daily/Weekly/Total duty counts, minimum-quota compliance, and matched `include` requests.
    - **Validation & Warnings**: Lists any blocking input validation errors (e.g., both `attended` and `excused` set to `true`, unknown lector name in `Requests`) or non-blocking feasibility warnings (e.g., an attended lector whose exclusions block all Weekly Masses, or unfillable slot positions).
 5. **Export & Reuse in LOM Calculator**:
    - Click **Export Schedule (.xlsx)** and choose a new destination filename (source-file overwrite is blocked).
-   - The exported workbook contains `schedule_harian`, `schedule_mingguan`, `checklist_harian`, and `checklist_mingguan`.
+   - The exported workbook contains `schedule_harian` (including all auto-populated and manually edited `reading_title` values), `schedule_mingguan`, `checklist_harian`, and `checklist_mingguan`.
    - After the month's Masses conclude, record attendance directly in `checklist_harian` and `checklist_mingguan` (`present`, `swap`, `substituted`, `empty`, `notes`) and import those worksheets straight into **LOM Calculator** without renaming any headers.
