@@ -41,8 +41,12 @@ Concise architectural invariants, domain guardrails, and verification commands f
   - Unrecognized columns in `.xlsx` or `.csv` inputs must be retained in `RawSlotImportRow.ExtraColumns` / `NormalizedSlotRecord.ExtraColumns` and emitted in original order on the `Source Data` sheet.
 - **Protect Source Files**:
   - Never modify or overwrite the currently loaded source file (`ExportPathGuard.EnsureNotOverwritingSource`).
-- **Schedule Generator Placeholder**:
-  - Keep `IScheduleGenerator` and the Dashboard Schedule Generator card strictly as `"Coming Soon"` placeholders until official scheduling requirements are specified.
+- **Automated Duty Scheduler (Module B) Guardrails**:
+  - Standard weekly Mass slots: 17 Daily (`harian`, 1 lector/slot: Mon–Fri `05:30`/`06:00`/`17:30`, Sat `05:30`/`06:00`) + 6 Weekly (`mingguan`, 2 distinct lectors/slot: Sat `16:30`/`18:30`, Sun `07:00`/`09:00`/`16:30`/`18:30`) = 29 assignments/week.
+  - Attendance eligibility: `Attended (true, false)` => `min_harian = 1`, `min_mingguan = 1`, no upper cap; `Excused (false, true)` => `max_harian = 1`, `max_mingguan = 0`; `Unexcused (false, false)` => `0` duties; `(true, true)` => validation error.
+  - Hard `"exclude"` requests and `lector_1 != lector_2` must never be violated; unfillable slots emit warnings and remain blank.
+  - Never include `Wilayah` anywhere in templates, examples, or documentation.
+  - Exported `checklist_harian` and `checklist_mingguan` sheets (`day`, `date`, `time`, `lector`, `present`, `swap`, `substituted`, `empty`, `notes`) must remain directly importable into Module A (`ExcelAttendanceReader` + `LomCalculator`).
 
 ---
 

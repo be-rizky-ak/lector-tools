@@ -4,13 +4,13 @@
 
 ---
 
-## v1.0 Features
+## Features
 
 ### Active Modules
-- **Dashboard (`DashboardForm`)**: Clean, High-DPI aware launcher displaying available modules and application settings.
-- **LOM Calculator (`LomCalculatorForm`)**:
+- **Dashboard (`DashboardForm`)**: Clean, High-DPI aware launcher displaying both active modules and application settings.
+- **Module A — LOM Calculator (`LomCalculatorForm`)**:
   - **Downloadable Excel Template**: One-click **Download Excel Template** generates a pre-formatted `.xlsx` workbook (`Attendance` + `Instructions` sheets) with required vs. optional column styling and valid example rows ready for Excel and direct import.
-  - **Import**: Supports `.xlsx` workbooks (including multi-worksheet selection prompt) and UTF-8 `.csv` files with flexible English and Indonesian column headers.
+  - **Import**: Supports `.xlsx` workbooks (including multi-worksheet selection prompt) and UTF-8 `.csv` files with flexible English and Indonesian column headers (including direct import of `checklist_harian` and `checklist_mingguan` exported by Module B).
   - **Strict Row-Numbered Validation**: Detects missing required fields, invalid dates/times, bare or ambiguous incoming lector names, and contradictory status indicators before any calculation runs—preventing silent miscalculations.
   - **Summary Ranking View**: Aggregates monthly `Present Points`, `Swap Points`, `Substitute Points`, `Empty Penalty`, `Coverage Bonus`, and `Total Points` with competition ranking, sorting (`Total Points` high/low or `Lector` A–Z), and visual highlighting for highest, lowest, and negative scores.
   - **Per-Slot Calculation Detail View**: Full slot-by-slot audit log showing the exact rule applied and points awarded/deducted per row.
@@ -18,10 +18,13 @@
     - **Excel (`.xlsx`)**: 3 formatted worksheets (`Summary`, `Details`, `Source Data`) with bold headers, frozen top row, AutoFilter, adjusted column widths, `yyyy-MM-dd` dates, `HH:mm` times, negative score highlighting, and preserved `notes` + custom extra columns.
     - **CSV (`.csv`)**: UTF-8 encoded Summary or Per-Slot Details export.
     - **Source File Protection**: Blocks overwriting the currently loaded source file.
+- **Module B — Automated Duty Scheduler (`ScheduleGeneratorForm`)**:
+  - **Downloadable Two-Table Excel Template**: One-click **Download Excel Template** generates `Scheduler_Input_Template.xlsx` with clean, directly importable `Lectors` and `Requests` sheets plus separated `Examples` and `Instructions` tabs.
+  - **Weekly Mass Slot Definitions**: Generates **17 Daily Mass (`harian`) slots** (1 lector/slot: Mon–Fri `05:30`, `06:00`, `17:30`; Sat `05:30`, `06:00`) and **6 Weekly Mass (`mingguan`) slots** (2 distinct lectors/slot: Sat `16:30`, `18:30`; Sun `07:00`, `09:00`, `16:30`, `18:30`) = **29 assignments per standard week**, for either a **Month & Year** cycle or a custom **Start Date + Number of Weeks** cycle.
+  - **Attendance Eligibility, Hard Exclusions & Weighted Preferences**: Enforces monthly-meeting quotas (`Attended`: min 1 Daily + min 1 Weekly; `Excused`: max 1 Daily, 0 Weekly; `Unexcused`: 0 duties; rejects both-true), strict `"exclude"` hard constraints, summed `"include"` priority weights, and `lector_1 != lector_2` on Weekly Masses.
+  - **Two-Phase Deterministic Solver**: Uses minimum-cost maximum-flow bipartite matching for Phase 1 minimum-quota fulfillment (preventing greedy starvation) and constrained-slot-first load-balanced overflow distribution in Phase 2, with explicit feasibility/coverage warnings.
+  - **4-Sheet Schedule & Checklist Export**: Exports `schedule_harian`, `schedule_mingguan`, `checklist_harian`, and `checklist_mingguan` (2 rows per Weekly Mass slot), with source-file overwrite protection and direct importability into Module A (`LOM Calculator`).
 - **Local Settings (`SettingsForm`)**: Persists configurable special group labels (defaulting to `EKA`, `KRISMA`, `EPJP`), group-ignoring toggle, default sort order, and export preferences as local JSON.
-
-### Coming Soon
-- **Schedule Generator**: Shown as a disabled `"Coming Soon"` card on the Dashboard. No schedule-generation rules are active in v1.0.
 
 ---
 

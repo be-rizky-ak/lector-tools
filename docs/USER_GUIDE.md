@@ -7,9 +7,9 @@ This step-by-step guide walks church lector ministry coordinators through calcul
 ## 1. Launching Lector Tools
 
 1. Double-click **`LectorTools.exe`**. No internet connection, login, or installation wizard is needed.
-2. The **Lector Tools** Dashboard opens with two module cards:
-   - **LOM Calculator** (active): Click anywhere on the card to open the monthly calculator.
-   - **Schedule Generator** (disabled, marked *Coming Soon*): Placeholder for a future release.
+2. The **Lector Tools** Dashboard opens with two active module cards:
+   - **LOM Calculator** (Module A): Click anywhere on the card to open the monthly attendance & scoring calculator.
+   - **Schedule Generator** (Module B): Click anywhere on the card to open the Automated Duty Scheduler.
 3. Click **⚙ Settings** in the top-right corner of the Dashboard at any time to adjust special group labels or default display/export preferences.
 
 ---
@@ -99,3 +99,28 @@ Once all rows are valid (`Validation: Valid (0 Errors)`), inspect the three data
 3. Choose a destination filename and click **Save**:
    - If you select an existing report file, Windows asks for confirmation before overwriting.
    - **Source File Protection**: Lector Tools blocks saving over the currently loaded input file and displays a warning prompt so your original attendance data is never accidentally overwritten.
+
+---
+
+## 7. Using the Automated Duty Scheduler (Module B)
+
+1. Click **Schedule Generator** on the Dashboard to open the scheduler window.
+2. **Download the Input Template**:
+   - Click **Download Excel Template** and save `Scheduler_Input_Template.xlsx`.
+   - Open the workbook in Excel and fill in:
+     - **`Lectors`**: One row per lector (`name`, `attended_monthly_meeting`, `excused_monthly_meeting`).
+     - **`Requests`** *(optional)*: Zero, one, or many preference (`include`) or unavailability (`exclude`) rows per lector.
+   - You can keep the `Examples` and `Instructions` tabs in place; the importer reads `Lectors` and `Requests` directly.
+3. **Import & Configure Scheduling Cycle**:
+   - Click **Import Input Workbook (.xlsx)** and select your filled workbook.
+   - Choose either **Month & Year** (generates all Daily and Weekly Mass slots for that calendar month) or **Start Date + Weeks** (generates exact 7-day weeks of 17 Daily + 6 Weekly slots = 29 assignments per week).
+   - Click **Generate Schedule** whenever you change the cycle settings.
+4. **Review the 4 Preview Tabs**:
+   - **Daily Schedule**: Chronological preview of `schedule_harian` (Mon–Fri `05:30`/`06:00`/`17:30`, Sat `05:30`/`06:00`).
+   - **Weekly Schedule**: Chronological preview of `schedule_mingguan` (Sat `16:30`/`18:30`, Sun `07:00`/`09:00`/`16:30`/`18:30`) with two distinct lectors per Mass.
+   - **Duty Summary**: Per-lector audit of attendance eligibility, Daily/Weekly/Total duty counts, minimum-quota compliance, and matched `include` requests.
+   - **Validation & Warnings**: Lists any blocking input validation errors (e.g., both `attended` and `excused` set to `true`, unknown lector name in `Requests`) or non-blocking feasibility warnings (e.g., an attended lector whose exclusions block all Weekly Masses, or unfillable slot positions).
+5. **Export & Reuse in LOM Calculator**:
+   - Click **Export Schedule (.xlsx)** and choose a new destination filename (source-file overwrite is blocked).
+   - The exported workbook contains `schedule_harian`, `schedule_mingguan`, `checklist_harian`, and `checklist_mingguan`.
+   - After the month's Masses conclude, record attendance directly in `checklist_harian` and `checklist_mingguan` (`present`, `swap`, `substituted`, `empty`, `notes`) and import those worksheets straight into **LOM Calculator** without renaming any headers.

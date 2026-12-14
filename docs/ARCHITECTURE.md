@@ -14,7 +14,7 @@ LectorTools.UI  (net10.0-windows, WinForms)
 ```
 
 ### `src/LectorTools.Core` (`net10.0`)
-- **Responsibility**: Canonical domain models, header alias mapping (`HeaderMapper`), field value normalization (`SlotValueParser`), row-numbered validation (`LomRecordValidator`), LOM point calculation & competition ranking (`LomCalculator`), service contracts (`Interfaces/`), and the placeholder `IScheduleGenerator` contract (`Schedulers/`).
+- **Responsibility**: Canonical domain models, header alias mapping (`HeaderMapper`), field value normalization (`SlotValueParser`), row-numbered validation (`LomRecordValidator`, `ScheduleInputValidator`), LOM point calculation & competition ranking (`LomCalculator`), liturgical Mass slot generation (`MassSlotGenerator`), automated two-phase duty scheduling (`DutyScheduleGenerator` / `IScheduleGenerator`), and service contracts (`Interfaces/`).
 - **Strict Invariants**:
   - Zero third-party NuGet packages.
   - Zero references to `System.Windows.Forms`, `ClosedXML`, `LectorTools.Infrastructure`, or `LectorTools.UI`.
@@ -24,8 +24,11 @@ LectorTools.UI  (net10.0-windows, WinForms)
 - **Responsibility**: Implements file and persistence contracts defined in `LectorTools.Core.Interfaces`:
   - `Excel/ExcelAttendanceReader`: Lists worksheet names (`GetWorksheetNamesAsync`) and reads `.xlsx` sheets via `ClosedXML` (`FileShare.ReadWrite` stream access), normalizing Excel native `DateTime`, `TimeSpan`, OADate serial numbers, fractional day times, booleans, and text cells into `SlotImportBatch`.
   - `Excel/ExcelTemplateGenerator`: Generates the standardized 2-worksheet LOM input template (`Attendance` + `Instructions`) via `ClosedXML` with visually distinct Required vs. Optional headers, 5 valid example rows, formatted `yyyy-MM-dd` dates and `HH:mm` times, and headless-Linux-safe column sizing.
+  - `Excel/ExcelSchedulerTemplateGenerator`: Generates the 4-worksheet Automated Duty Scheduler template (`Lectors`, `Requests`, `Examples`, `Instructions`) with clean, directly importable `Lectors` and `Requests` sheets.
+  - `Excel/ExcelSchedulerInputReader`: Reads normalized `Lectors` and `Requests` sheets from scheduler input `.xlsx` workbooks.
   - `Csv/CsvAttendanceReader` & `CsvSerializer`: Native UTF-8 RFC 4180 state-machine parser and writer supporting quoted commas, escaped quotes (`""`), multiline fields, UTF-8 BOM detection, and semicolon-delimiter fallback when no commas appear in the header.
   - `Export/ExcelReportExporter`: Generates formatted 3-worksheet `.xlsx` reports (`Summary`, `Details`, `Source Data`) with bold headers, frozen row 1, AutoFilter, adjusted column widths, `yyyy-MM-dd` dates, `HH:mm` times, and soft red highlighting on negative point cells.
+  - `Export/ExcelScheduleExporter`: Generates formatted 4-worksheet schedule & checklist `.xlsx` workbooks (`schedule_harian`, `schedule_mingguan`, `checklist_harian`, `checklist_mingguan`) compatible with direct Module A import.
   - `Export/CsvReportExporter`: Writes UTF-8 `.csv` Summary and Per-Slot Details exports.
   - `Export/ExportPathGuard`: Enforces path normalization checks so exports never overwrite the currently loaded source file.
   - `Configuration/JsonSettingsService`: Reads and atomically writes `AppSettings` using `System.Text.Json`.
@@ -33,15 +36,31 @@ LectorTools.UI  (net10.0-windows, WinForms)
 ### `src/LectorTools.UI` (`net10.0-windows`)
 - **Responsibility**: High-DPI Windows Forms presentation layer:
   - `Program.cs`: Initializes `PerMonitorV2` High-DPI scaling and wires Core/Infrastructure services into `DashboardForm`.
-  - `Forms/DashboardForm`: Hosts the active **LOM Calculator** card, the disabled **Schedule Generator** (`"Coming Soon"`) card, and the **Settings** button.
+  - `Forms/DashboardForm`: Hosts both active module cards (**LOM Calculator** and **Schedule Generator**) and the **Settings** button.
   - `Forms/LomCalculatorForm`: Orchestrates file selection, worksheet picking (`WorksheetSelectorDialog`), async import/validation/calculation, grid display (`Summary`, `Details`, `Source Preview`, `Validation Messages`), interactive sorting, and report export.
+  - `Forms/ScheduleGeneratorForm`: Orchestrates scheduler template download, two-table `.xlsx` import, cycle selection (Month & Year or Start Date + Weeks), async schedule generation, 4-tab preview (`Daily Schedule`, `Weekly Schedule`, `Duty Summary`, `Validation & Warnings`), and 4-sheet `.xlsx` export.
   - `Forms/SettingsForm`: Edits and saves `AppSettings`.
   - `Controls/ModuleCardControl` & `Assets/AppIcons`: Custom GDI+ vector rendering so portable single-file `.exe` builds never depend on loose icon files on disk.
-- **Strict Invariant**: Contains **zero** scoring rules, point constants, or validation heuristics. All domain decisions are delegated to `ILomCalculator` and `ILomRecordValidator`.
+- **Strict Invariant**: Contains **zero** scoring rules, scheduling rules, point constants, or validation heuristics. All domain decisions are delegated to `ILomCalculator`, `ILomRecordValidator`, `IScheduleGenerator`, and `ISchedulerInputValidator`.
 
 ### `tests/` (`net10.0`)
-- `LectorTools.Core.Tests`: Verifies every scoring rule, tie/ranking scenario, special group filter, header mapping alias, date/time normalizer, validation error condition, unmodified `notes` rule, and Core assembly dependency isolation.
-- `LectorTools.Infrastructure.Tests`: Verifies multi-sheet `.xlsx` import, 3-sheet formatted `.xlsx` export, tricky UTF-8 `.csv` round-trips, source-file overwrite protection, and local JSON settings persistence/recovery.
+- `LectorTools.Core.Tests`: Verifies every LOM scoring rule, tie/ranking scenario, special group filter, header mapping alias, date/time normalizer, validation error condition, unmodified `notes` rule, Core assembly dependency isolation, and Automated Duty Scheduler slot generation, validation, conjunction matching, eligibility quotas, hard exclusions, summed include preferences, augmenting-path quota satisfaction, and feasibility warnings.
+- `LectorTools.Infrastructure.Tests`: Verifies multi-sheet `.xlsx` import, 3-sheet formatted `.xlsx` export, tricky UTF-8 `.csv` round-trips, source-file overwrite protection, local JSON settings persistence/recovery, scheduler template generation/re-import round-trips, and 4-sheet schedule export -> Module A (`ExcelAttendanceReader` + `LomCalculator`) end-to-end compatibility.
+
+---
+
+## 4. Automated Duty Scheduler (Module B) Engineering Decisions
+
+1. **Deterministic 1-Based Week Indexing**:
+   - For any cycle starting on `cycleStartDate` (1st of the selected month or custom start date), each slot's week index is computed as `week = ((date.DayNumber - cycleStartDate.DayNumber) / 7) + 1`.
+2. **Phase 1 — Minimum Quota Fulfillment via Min-Cost Max-Flow (SPFA)**:
+   - To ensure tightly constrained `Attended` lectors are never starved by greedy picks, Phase 1 models Daily (`min_harian = 1`, slot capacity `1`) and Weekly (`min_mingguan = 1`, slot capacity `2`, per-lector-per-slot edge capacity `1`) as separate bipartite flow networks solved via successive shortest augmenting paths (SPFA).
+   - Edge cost is `-includeScore * 1_000_000 + sameDayPenalty + slotIndex`, maximizing quota satisfaction cardinality first, summed `include` preference score second, avoiding same-day double-booking third, and breaking ties deterministically.
+3. **Phase 2 — Constrained-Slot-First Fair Overflow Distribution**:
+   - Open Daily slots (eligible: `Attended` unlimited + `Excused` up to `max_harian = 1`) and open Weekly positions (eligible: `Attended` only, enforcing `lector_1 != lector_2`) are filled in **most-constrained-slot-first** order (fewest eligible candidates, then chronological `SlotId`).
+   - Within each slot, eligible lectors are ranked deterministically by: (1) highest summed `include` score, (2) fewest duties of that mass type, (3) fewest total duties, (4) not already assigned on the same date, (5) lowest `lector_id`.
+4. **Unfillable Slots & Infeasible Quotas**:
+   - Hard `"exclude"` constraints and `lector_1 != lector_2` are **never** violated. When no eligible lector exists for a slot position or a minimum quota cannot be met, the position is left blank and an explicit `ScheduleWarning` is emitted for coordinator review.
 
 ---
 

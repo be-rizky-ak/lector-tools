@@ -59,7 +59,7 @@ Column order is **not** fixed. Header matching is case-insensitive and ignores e
 | `lector` | `lector`, `lektor`, `nama`, `name`, `assigned_lector`, `nama_lektor`, `petugas` |
 | `is_present` | `is_present`, `present`, `hadir`, `kehadiran`, `attendance`, `status`, `status_kehadiran` |
 | `swap_with` | `swap_with`, `swap`, `tukar`, `tukar_dengan`, `swapped_with`, `tukar_jadwal` |
-| `substitute` | `substitute`, `sub`, `ganti`, `pengganti`, `digantikan`, `digantikan_oleh`, `substituted_by` |
+| `substitute` | `substitute`, `sub`, `ganti`, `pengganti`, `digantikan`, `digantikan_oleh`, `substituted`, `substituted_by` |
 | `empty_slot` | `empty_slot`, `empty`, `kosong`, `unfilled`, `absen`, `alpa`, `slot_kosong` |
 | `covered_by` | `covered_by`, `penutup`, `cover`, `dicover_oleh`, `ditutup_oleh`, `covering_lector`, `pengisi_kosong` |
 | `notes` | `notes`, `note`, `catatan`, `keterangan`, `remarks`, `komentar` |
@@ -151,3 +151,34 @@ All three worksheets include a bold header row, frozen row 1, AutoFilter, adjust
 
 ### CSV (`.csv`)
 UTF-8 encoded RFC 4180 CSV export of either the **Summary Ranking** or **Per-Slot Details** table.
+
+---
+
+## 7. Module B — Automated Duty Scheduler Input & Export Formats
+
+### 7.1 Downloadable Input Template (`Scheduler_Input_Template.xlsx`)
+Click **Download Excel Template** inside **Schedule Generator** to generate a 4-sheet workbook:
+1. **`Lectors`** *(Clean, directly importable — no dummy rows)*:
+   - Required columns: `name`, `attended_monthly_meeting`, `excused_monthly_meeting`
+   - Optional column: `lector_id` (if omitted, a deterministic 1-based integer is auto-assigned in memory during load)
+   - Validation rules: `name` must be non-empty and unique (case-insensitive, trimmed); `attended_monthly_meeting = true` AND `excused_monthly_meeting = true` is rejected as a validation error.
+2. **`Requests`** *(Clean, directly importable — zero, one, or many rows per lector)*:
+   - Columns: `request_id`, `lector_name`, `request_mode`, `priority`, `week_start`, `week_end`, `date_start`, `date_end`, `day_of_week`, `time`, `mass_type`
+   - Required columns: `lector_name` (must match `Lectors.name`, case-insensitive & trimmed) and `request_mode` (`include` or `exclude`, case-insensitive).
+   - Optional filter columns (blank = wildcard; all populated filters evaluated as conjunction):
+     - `priority`: positive integer (defaults to `1` if blank); summed across all matching `include` requests for each `(lector, slot)` pair.
+     - `week_start`, `week_end`: inclusive 1-based cycle week bounds (`week_start <= week_end`), where `week = ((date.DayNumber - cycleStartDate.DayNumber) / 7) + 1`.
+     - `date_start`, `date_end`: inclusive `YYYY-MM-DD` (or Excel date cell) bounds (`date_start <= date_end`).
+     - `day_of_week`: Indonesian (`Senin`..`Minggu`) or English (`Monday`..`Sunday`), case-insensitive.
+     - `time`: 24-hour `HH:mm` (or Excel time cell).
+     - `mass_type`: `harian` or `mingguan` (case-insensitive).
+3. **`Examples`**: Reference-only sample `Lectors` and `Requests` tables (ignored during import).
+4. **`Instructions`**: Complete column reference, eligibility quota rules, and scheduling conventions.
+
+### 7.2 Exported Schedule Workbook (`.xlsx`) — 4 Required Sheets
+1. **`schedule_harian`**: `day`, `date`, `time`, `lector`, `reading_title` (blank column reserved for manual scripture reading title entry).
+2. **`schedule_mingguan`**: `day`, `date`, `time`, `lector_1`, `lector_2` (guaranteed `lector_1 != lector_2`).
+3. **`checklist_harian`**: `day`, `date`, `time`, `lector`, `present`, `swap`, `substituted`, `empty`, `notes` (post-Mass recording columns left blank).
+4. **`checklist_mingguan`**: `day`, `date`, `time`, `lector`, `present`, `swap`, `substituted`, `empty`, `notes` (expands each Weekly Mass slot into **2 rows**: one for `lector_1` and one for `lector_2`).
+
+All dates are formatted as `yyyy-MM-dd`, times as `HH:mm`, and day names in Indonesian (`Senin`–`Minggu`). Both `checklist_harian` and `checklist_mingguan` can be imported directly into **Module A (LOM Calculator)** without renaming any column headers.
