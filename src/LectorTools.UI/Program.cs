@@ -1,4 +1,5 @@
 using LectorTools.Core.Calculators;
+using LectorTools.Core.Schedulers;
 using LectorTools.Core.Validators;
 using LectorTools.Infrastructure.Configuration;
 using LectorTools.Infrastructure.Csv;
@@ -28,6 +29,12 @@ internal static class Program
         var csvExporter = new CsvReportExporter();
         var templateGenerator = new ExcelTemplateGenerator();
 
+        var schedulerValidator = new ScheduleInputValidator();
+        var scheduleGenerator = new DutyScheduleGenerator(schedulerValidator);
+        var schedulerTemplateGenerator = new ExcelSchedulerTemplateGenerator();
+        var schedulerInputReader = new ExcelSchedulerInputReader();
+        var scheduleExporter = new ExcelScheduleExporter();
+
         using var dashboard = new DashboardForm(
             settingsService,
             excelReader,
@@ -35,7 +42,11 @@ internal static class Program
             calculator,
             excelExporter,
             csvExporter,
-            templateGenerator);
+            templateGenerator,
+            schedulerTemplateGenerator,
+            schedulerInputReader,
+            scheduleGenerator,
+            scheduleExporter);
 
         Application.Run(dashboard);
     }
