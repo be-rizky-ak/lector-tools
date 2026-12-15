@@ -10,8 +10,8 @@ namespace LectorTools.UI.Forms;
 /// <summary>
 /// Presentation form for Module B — Automated Duty Scheduler:
 /// template download, two-table .xlsx import, cycle selection, async schedule generation,
-/// 5-tab preview (Daily, Weekly, Duty Summary, Requests, Validation &amp; Warnings), and 4-sheet .xlsx export.
-/// Contains zero scheduling or validation logic.
+/// 6-tab preview (Daily, Weekly, Duty Summary, Availability, Specific Requests, Validation &amp; Warnings),
+/// and 4-sheet .xlsx export. Contains zero scheduling or validation logic.
 /// </summary>
 internal sealed class ScheduleGeneratorForm : Form
 {
@@ -64,11 +64,13 @@ internal sealed class ScheduleGeneratorForm : Form
     private readonly TabPage _dailyTab;
     private readonly TabPage _weeklyTab;
     private readonly TabPage _summaryTab;
+    private readonly TabPage _availabilityTab;
     private readonly TabPage _requestsTab;
     private readonly TabPage _diagnosticsTab;
     private readonly DataGridView _dailyGrid;
     private readonly DataGridView _weeklyGrid;
     private readonly DataGridView _summaryGrid;
+    private readonly DataGridView _availabilityGrid;
     private readonly DataGridView _requestsGrid;
     private readonly DataGridView _diagnosticsGrid;
 
@@ -164,7 +166,7 @@ internal sealed class ScheduleGeneratorForm : Form
 
         _fileBadgeLabel = new Label
         {
-            Text = "No scheduler input workbook loaded. Download the template or import an .xlsx workbook with 'Lectors' and 'Requests' sheets.",
+            Text = "No scheduler input workbook loaded. Download the template or import an .xlsx workbook with 'Lectors' and 'Specific Requests' (or legacy 'Requests') sheets.",
             AutoSize = true,
             Anchor = AnchorStyles.Left,
             ForeColor = Color.FromArgb(75, 85, 99),
@@ -337,7 +339,8 @@ internal sealed class ScheduleGeneratorForm : Form
         _dailyTab = new TabPage("Daily Schedule");
         _weeklyTab = new TabPage("Weekly Schedule");
         _summaryTab = new TabPage("Duty Summary");
-        _requestsTab = new TabPage("Requests");
+        _availabilityTab = new TabPage("Availability");
+        _requestsTab = new TabPage("Specific Requests");
         _diagnosticsTab = new TabPage("Validation & Warnings");
 
         _dailyGrid = CreateReadOnlyGrid();
@@ -347,24 +350,28 @@ internal sealed class ScheduleGeneratorForm : Form
         _dailyGrid.CellEndEdit += HandleDailyGridCellEndEdit;
         _weeklyGrid = CreateReadOnlyGrid();
         _summaryGrid = CreateReadOnlyGrid();
+        _availabilityGrid = CreateReadOnlyGrid();
         _requestsGrid = CreateReadOnlyGrid();
         _diagnosticsGrid = CreateReadOnlyGrid();
 
         ConfigureDailyGrid(_dailyGrid);
         ConfigureWeeklyGrid(_weeklyGrid);
         ConfigureSummaryGrid(_summaryGrid);
+        ConfigureAvailabilityGrid(_availabilityGrid);
         ConfigureRequestsGrid(_requestsGrid);
         ConfigureDiagnosticsGrid(_diagnosticsGrid);
 
         _dailyTab.Controls.Add(_dailyGrid);
         _weeklyTab.Controls.Add(_weeklyGrid);
         _summaryTab.Controls.Add(_summaryGrid);
+        _availabilityTab.Controls.Add(_availabilityGrid);
         _requestsTab.Controls.Add(_requestsGrid);
         _diagnosticsTab.Controls.Add(_diagnosticsGrid);
 
         _tabControl.TabPages.Add(_dailyTab);
         _tabControl.TabPages.Add(_weeklyTab);
         _tabControl.TabPages.Add(_summaryTab);
+        _tabControl.TabPages.Add(_availabilityTab);
         _tabControl.TabPages.Add(_requestsTab);
         _tabControl.TabPages.Add(_diagnosticsTab);
 
@@ -451,7 +458,7 @@ internal sealed class ScheduleGeneratorForm : Form
             MessageBox.Show(
                 this,
                 $"Scheduler input template saved successfully:\n{saveDialog.FileName}\n\n" +
-                "Fill the 'Lectors' and 'Requests' sheets (keep Row 1 headers intact) and import the file directly.",
+                "Fill General Availability on the 'Lectors' sheet, mark has_specific_request = Ya for lectors with individual conditions, and enter them in 'Specific Requests' (keep Row 1 headers intact).",
                 "Template Saved",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Information);
@@ -603,7 +610,8 @@ internal sealed class ScheduleGeneratorForm : Form
                 _dailyTab.Text = "Daily Schedule (0)";
                 _weeklyTab.Text = "Weekly Schedule (0)";
                 _summaryTab.Text = "Duty Summary (0)";
-                _requestsTab.Text = "Requests (0)";
+                _availabilityTab.Text = "Availability (0)";
+                _requestsTab.Text = "Specific Requests (0)";
                 _diagnosticsTab.Text = $"Validation & Warnings ({result.ValidationErrors.Count})";
                 _tabControl.SelectedTab = _diagnosticsTab;
                 _exportButton.Enabled = false;
@@ -695,6 +703,65 @@ internal sealed class ScheduleGeneratorForm : Form
                 }
             }
 
+            Dictionary<int, int> requestCountByLector = result.ValidatedRequests
+                .GroupBy(r => r.LectorId)
+                .ToDictionary(g => g.Key, g => g.Count());
+
+            int incompleteSpecificCount = 0;
+            foreach (LectorProfile lector in result.ValidatedLectors)
+            {
+                int specificCount = requestCountByLector.TryGetValue(lector.LectorId, out int cnt) ? cnt : 0;
+                string flagText = result.HasSpecificRequestFlagColumn
+                    ? (lector.HasSpecificRequest ? "Ya" : "Tidak")
+                    : (specificCount > 0 ? "Legacy" : "—");
+
+                bool isIncomplete = lector.HasSpecificRequest && specificCount == 0;
+                bool isFlagMismatch = result.HasSpecificRequestFlagColumn && !lector.HasSpecificRequest && specificCount > 0;
+                if (isIncomplete)
+                {
+                    incompleteSpecificCount++;
+                }
+
+                string statusText = isIncomplete
+                    ? "Incomplete (Missing Entry)"
+                    : isFlagMismatch
+                        ? "Flag Mismatch (Has Entries)"
+                        : lector.HasSpecificRequest
+                            ? $"Complete ({specificCount})"
+                            : specificCount > 0
+                                ? $"Legacy ({specificCount})"
+                                : "None";
+
+                int rowIdx = _availabilityGrid.Rows.Add(
+                    lector.LectorId,
+                    lector.Name,
+                    lector.Eligibility.ToString(),
+                    lector.GeneralAvailability.FormatHarianSummary(),
+                    lector.GeneralAvailability.FormatMingguanSummary(),
+                    flagText,
+                    specificCount,
+                    statusText);
+
+                DataGridViewRow availRow = _availabilityGrid.Rows[rowIdx];
+                if (isIncomplete || isFlagMismatch)
+                {
+                    availRow.DefaultCellStyle.BackColor = WarningRowTint;
+                    availRow.DefaultCellStyle.ForeColor = WarningTextColor;
+                }
+                else if (lector.Eligibility == LectorAttendanceEligibility.Unexcused)
+                {
+                    availRow.DefaultCellStyle.BackColor = MutedRowTint;
+                }
+                else if (lector.HasSpecificRequest)
+                {
+                    availRow.Cells[7].Style.ForeColor = SuccessTextColor;
+                }
+                else
+                {
+                    availRow.Cells[7].Style.ForeColor = MutedTextColor;
+                }
+            }
+
             foreach (LectorRequest req in result.ValidatedRequests)
             {
                 string modeText = req.Mode == RequestMode.Exclude ? "exclude" : "include";
@@ -708,32 +775,31 @@ internal sealed class ScheduleGeneratorForm : Form
                 string specificDateText = req.SpecificDate.HasValue
                     ? req.SpecificDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
                     : "—";
-                string exactTimeText = req.Time ?? "—";
                 string periodText = FormatRequestTimePeriod(req);
                 string effectiveTimeText = FormatRequestEffectiveTimes(req);
                 string otherFiltersText = FormatRequestOtherFilters(req);
+                string notesText = string.IsNullOrWhiteSpace(req.Notes) ? "—" : req.Notes;
 
                 int rowIdx = _requestsGrid.Rows.Add(
                     req.SourceRowNumber,
-                    req.RequestId ?? "—",
                     req.LectorName,
                     modeText,
                     priorityText,
                     massTypeText,
                     weeklyDayText,
                     specificDateText,
-                    exactTimeText,
                     periodText,
                     effectiveTimeText,
-                    otherFiltersText);
+                    otherFiltersText,
+                    notesText);
 
                 if (req.Mode == RequestMode.Exclude)
                 {
-                    _requestsGrid.Rows[rowIdx].Cells[3].Style.ForeColor = ErrorTextColor;
+                    _requestsGrid.Rows[rowIdx].Cells[2].Style.ForeColor = ErrorTextColor;
                 }
                 else
                 {
-                    _requestsGrid.Rows[rowIdx].Cells[3].Style.ForeColor = SuccessTextColor;
+                    _requestsGrid.Rows[rowIdx].Cells[2].Style.ForeColor = SuccessTextColor;
                 }
             }
 
@@ -747,7 +813,10 @@ internal sealed class ScheduleGeneratorForm : Form
             _dailyTab.Text = $"Daily Schedule ({result.DailyAssignments.Count})";
             _weeklyTab.Text = $"Weekly Schedule ({result.WeeklyAssignments.Count})";
             _summaryTab.Text = $"Duty Summary ({result.LectorSummaries.Count})";
-            _requestsTab.Text = $"Requests ({result.ValidatedRequests.Count})";
+            _availabilityTab.Text = incompleteSpecificCount > 0
+                ? $"Availability ({result.ValidatedLectors.Count} • {incompleteSpecificCount} Incomplete)"
+                : $"Availability ({result.ValidatedLectors.Count})";
+            _requestsTab.Text = $"Specific Requests ({result.ValidatedRequests.Count})";
             _diagnosticsTab.Text = $"Validation & Warnings ({result.Warnings.Count})";
 
             if (result.Warnings.Count > 0)
@@ -854,6 +923,7 @@ internal sealed class ScheduleGeneratorForm : Form
         _dailyGrid.Rows.Clear();
         _weeklyGrid.Rows.Clear();
         _summaryGrid.Rows.Clear();
+        _availabilityGrid.Rows.Clear();
         _requestsGrid.Rows.Clear();
         _diagnosticsGrid.Rows.Clear();
     }
@@ -1080,33 +1150,52 @@ internal sealed class ScheduleGeneratorForm : Form
         grid.Columns[7].FillWeight = 10;
     }
 
+    private static void ConfigureAvailabilityGrid(DataGridView grid)
+    {
+        grid.Columns.Add("LectorId", "ID");
+        grid.Columns.Add("Lector", "Lector");
+        grid.Columns.Add("Eligibility", "Eligibility");
+        grid.Columns.Add("HarianAvailability", "Harian (Daily) Availability");
+        grid.Columns.Add("MingguanAvailability", "Mingguan (Weekly) Availability");
+        grid.Columns.Add("HasSpecificRequest", "Specific Req?");
+        grid.Columns.Add("SpecificRequestCount", "Entries");
+        grid.Columns.Add("RequestStatus", "Specific Request Status");
+
+        grid.Columns[0].FillWeight = 5;
+        grid.Columns[1].FillWeight = 16;
+        grid.Columns[2].FillWeight = 10;
+        grid.Columns[3].FillWeight = 21;
+        grid.Columns[4].FillWeight = 22;
+        grid.Columns[5].FillWeight = 8;
+        grid.Columns[6].FillWeight = 6;
+        grid.Columns[7].FillWeight = 12;
+    }
+
     private static void ConfigureRequestsGrid(DataGridView grid)
     {
         grid.Columns.Add("Row", "Row");
-        grid.Columns.Add("RequestId", "Request ID");
         grid.Columns.Add("Lector", "Lector");
         grid.Columns.Add("Mode", "Mode");
         grid.Columns.Add("Priority", "Priority");
         grid.Columns.Add("MassType", "Mass Type");
         grid.Columns.Add("WeeklyDay", "Weekly Day");
         grid.Columns.Add("SpecificDate", "Specific Date");
-        grid.Columns.Add("Time", "Time");
         grid.Columns.Add("TimePeriod", "Time Period");
         grid.Columns.Add("EffectiveTimes", "Effective Time Window");
         grid.Columns.Add("OtherFilters", "Day / Range / Weeks");
+        grid.Columns.Add("Notes", "Notes");
 
         grid.Columns[0].FillWeight = 4;
-        grid.Columns[1].FillWeight = 8;
-        grid.Columns[2].FillWeight = 13;
-        grid.Columns[3].FillWeight = 7;
-        grid.Columns[4].FillWeight = 6;
+        grid.Columns[1].FillWeight = 12;
+        grid.Columns[2].FillWeight = 7;
+        grid.Columns[3].FillWeight = 6;
+        grid.Columns[4].FillWeight = 8;
         grid.Columns[5].FillWeight = 8;
         grid.Columns[6].FillWeight = 9;
-        grid.Columns[7].FillWeight = 10;
-        grid.Columns[8].FillWeight = 6;
-        grid.Columns[9].FillWeight = 8;
-        grid.Columns[10].FillWeight = 12;
-        grid.Columns[11].FillWeight = 9;
+        grid.Columns[7].FillWeight = 8;
+        grid.Columns[8].FillWeight = 12;
+        grid.Columns[9].FillWeight = 10;
+        grid.Columns[10].FillWeight = 16;
     }
 
     private static string FormatRequestWeeklyDay(LectorRequest req)
@@ -1154,6 +1243,11 @@ internal sealed class ScheduleGeneratorForm : Form
     private static string FormatRequestOtherFilters(LectorRequest req)
     {
         var parts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(req.RequestId))
+        {
+            parts.Add($"ID:{req.RequestId}");
+        }
+
         if (req.DayOfWeek.HasValue)
         {
             parts.Add(MassSlotGenerator.GetIndonesianDayName(req.DayOfWeek.Value));
