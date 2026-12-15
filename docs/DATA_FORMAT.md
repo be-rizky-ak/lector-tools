@@ -163,17 +163,33 @@ Click **Download Excel Template** inside **Schedule Generator** to generate a 4-
    - Optional column: `lector_id` (if omitted, a deterministic 1-based integer is auto-assigned in memory during load)
    - Validation rules: `name` must be non-empty and unique (case-insensitive, trimmed); `attended_monthly_meeting = true` AND `excused_monthly_meeting = true` is rejected as a validation error.
 2. **`Requests`** *(Clean, directly importable — zero, one, or many rows per lector)*:
-   - Columns: `request_id`, `lector_name`, `request_mode`, `priority`, `week_start`, `week_end`, `date_start`, `date_end`, `day_of_week`, `time`, `mass_type`
-   - Required columns: `lector_name` (must match `Lectors.name`, case-insensitive & trimmed) and `request_mode` (`include` or `exclude`, case-insensitive).
+   - Columns: `request_id`, `lector_name`, `request_mode`, `priority`, `week_start`, `week_end`, `date_start`, `date_end`, `day_of_week`, `time`, `mass_type`, `time_period`
+   - Excel dropdown validations (rows `2..1000`):
+     - `lector_name`: Dynamic dropdown (`=LectorNames`) backed by workbook-scoped named range `OFFSET(Lectors!$A$2,0,0,MAX(1,COUNTA(Lectors!$A$2:$A$1000)),1)` so newly added lectors in `Lectors.name` appear automatically.
+     - `request_mode`: `include`, `exclude`
+     - `mass_type`: `harian`, `mingguan`
+     - `time_period`: `pagi`, `sore`
+   - Required columns: `lector_name` (must match `Lectors.name`, case-insensitive & trimmed; `lector_id` is resolved internally) and `request_mode` (`include` or `exclude`, case-insensitive).
    - Optional filter columns (blank = wildcard; all populated filters evaluated as conjunction):
      - `priority`: positive integer (defaults to `1` if blank); summed across all matching `include` requests for each `(lector, slot)` pair.
      - `week_start`, `week_end`: inclusive 1-based cycle week bounds (`week_start <= week_end`), where `week = ((date.DayNumber - cycleStartDate.DayNumber) / 7) + 1`.
      - `date_start`, `date_end`: inclusive `YYYY-MM-DD` (or Excel date cell) bounds (`date_start <= date_end`).
      - `day_of_week`: Indonesian (`Senin`..`Minggu`) or English (`Monday`..`Sunday`), case-insensitive.
-     - `time`: 24-hour `HH:mm` (or Excel time cell).
+     - `time`: exact 24-hour `HH:mm` (or Excel time cell). Can be left empty when using `time_period`.
      - `mass_type`: `harian` or `mingguan` (case-insensitive).
-3. **`Examples`**: Reference-only sample `Lectors` and `Requests` tables (ignored during import).
-4. **`Instructions`**: Complete column reference, eligibility quota rules, and scheduling conventions.
+     - `time_period`: `pagi` or `sore` (case-insensitive, whitespace-tolerant; `morning` is also accepted as an alias for `pagi`). Optional — legacy workbooks without a `time_period` column remain fully compatible. If both `time` and `time_period` are populated, `time` must belong to the mapped times for `time_period` (for the specified `mass_type`, or at least one `MassType` when `mass_type` is blank); conflicts produce a validation error.
+
+   **Period-to-Time Mapping (`MassTimePeriodMapping`)**:
+
+   | `mass_type` | `time_period` | Matched Mass Times (`HH:mm`) |
+   |---|---|---|
+   | `harian` (Daily) | `pagi` (`morning`) | `05:30`, `06:00` |
+   | `harian` (Daily) | `sore` | `17:30` |
+   | `mingguan` (Weekly) | `pagi` (`morning`) | `07:00`, `09:00` |
+   | `mingguan` (Weekly) | `sore` | `16:30`, `18:30` |
+
+3. **`Examples`**: Reference-only sample `Lectors` and `Requests` tables illustrating both `time_period` and exact `time` patterns (ignored during import).
+4. **`Instructions`**: Complete column reference, dropdown guidance, period-to-time mapping, eligibility quota rules, and scheduling conventions.
 
 ### 7.2 Exported Schedule Workbook (`.xlsx`) — 4 Required Sheets
 1. **`schedule_harian`**: `day`, `date`, `time`, `lector`, `reading_title` (auto-populated with verified Indonesian liturgical reading titles or coordinator manual edits; left blank when unavailable).
