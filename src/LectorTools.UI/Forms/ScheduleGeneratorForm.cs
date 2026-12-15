@@ -704,6 +704,10 @@ internal sealed class ScheduleGeneratorForm : Form
                 string massTypeText = req.MassType.HasValue
                     ? req.MassType.Value.ToString().ToLowerInvariant()
                     : "Any";
+                string weeklyDayText = FormatRequestWeeklyDay(req);
+                string specificDateText = req.SpecificDate.HasValue
+                    ? req.SpecificDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+                    : "—";
                 string exactTimeText = req.Time ?? "—";
                 string periodText = FormatRequestTimePeriod(req);
                 string effectiveTimeText = FormatRequestEffectiveTimes(req);
@@ -716,6 +720,8 @@ internal sealed class ScheduleGeneratorForm : Form
                     modeText,
                     priorityText,
                     massTypeText,
+                    weeklyDayText,
+                    specificDateText,
                     exactTimeText,
                     periodText,
                     effectiveTimeText,
@@ -1082,21 +1088,35 @@ internal sealed class ScheduleGeneratorForm : Form
         grid.Columns.Add("Mode", "Mode");
         grid.Columns.Add("Priority", "Priority");
         grid.Columns.Add("MassType", "Mass Type");
+        grid.Columns.Add("WeeklyDay", "Weekly Day");
+        grid.Columns.Add("SpecificDate", "Specific Date");
         grid.Columns.Add("Time", "Time");
         grid.Columns.Add("TimePeriod", "Time Period");
         grid.Columns.Add("EffectiveTimes", "Effective Time Window");
-        grid.Columns.Add("OtherFilters", "Day / Dates / Weeks");
+        grid.Columns.Add("OtherFilters", "Day / Range / Weeks");
 
-        grid.Columns[0].FillWeight = 5;
-        grid.Columns[1].FillWeight = 9;
-        grid.Columns[2].FillWeight = 15;
-        grid.Columns[3].FillWeight = 8;
-        grid.Columns[4].FillWeight = 7;
-        grid.Columns[5].FillWeight = 9;
-        grid.Columns[6].FillWeight = 7;
+        grid.Columns[0].FillWeight = 4;
+        grid.Columns[1].FillWeight = 8;
+        grid.Columns[2].FillWeight = 13;
+        grid.Columns[3].FillWeight = 7;
+        grid.Columns[4].FillWeight = 6;
+        grid.Columns[5].FillWeight = 8;
+        grid.Columns[6].FillWeight = 9;
         grid.Columns[7].FillWeight = 10;
-        grid.Columns[8].FillWeight = 17;
-        grid.Columns[9].FillWeight = 13;
+        grid.Columns[8].FillWeight = 6;
+        grid.Columns[9].FillWeight = 8;
+        grid.Columns[10].FillWeight = 12;
+        grid.Columns[11].FillWeight = 9;
+    }
+
+    private static string FormatRequestWeeklyDay(LectorRequest req)
+    {
+        if (!req.WeeklyDay.HasValue)
+        {
+            return "—";
+        }
+
+        return req.WeeklyDay.Value == WeeklyMassDay.Sabtu ? "Sabtu" : "Minggu";
     }
 
     private static string FormatRequestTimePeriod(LectorRequest req)
