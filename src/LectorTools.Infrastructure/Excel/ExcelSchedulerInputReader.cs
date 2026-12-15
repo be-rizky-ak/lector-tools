@@ -7,18 +7,31 @@ using LectorTools.Core.Validators;
 namespace LectorTools.Infrastructure.Excel;
 
 /// <summary>
-/// Reads normalized two-table scheduler inputs ('Lectors' and 'Requests') from an .xlsx workbook via ClosedXML.
+/// Reads normalized two-table scheduler inputs from an .xlsx workbook via ClosedXML.
+/// Supports both the redesigned template ('Lectors' with general availability + 'Specific Requests')
+/// and legacy templates ('Lectors' without availability columns + 'Requests').
 /// </summary>
 public sealed class ExcelSchedulerInputReader : ISchedulerInputReader
 {
     public const string LectorsSheetName = "Lectors";
-    public const string RequestsSheetName = "Requests";
+    public const string SpecificRequestsSheetName = "Specific Requests";
+    public const string LegacyRequestsSheetName = "Requests";
 
     private static readonly string[] RequiredLectorHeaders =
     [
         "name",
         "attended_monthly_meeting",
         "excused_monthly_meeting"
+    ];
+
+    private static readonly string[] GeneralAvailabilityHeaders =
+    [
+        "harian_pagi",
+        "harian_sore",
+        "harian_kapan_saja",
+        "mingguan_pagi",
+        "mingguan_sore",
+        "mingguan_kapan_saja"
     ];
 
     private static readonly string[] RequiredRequestHeaders =
@@ -55,8 +68,12 @@ public sealed class ExcelSchedulerInputReader : ISchedulerInputReader
 
             IXLWorksheet? lectorsWs = workbook.Worksheets.FirstOrDefault(
                 ws => string.Equals(ws.Name, LectorsSheetName, StringComparison.OrdinalIgnoreCase));
+
+            // Prefer redesigned 'Specific Requests' sheet; fall back to legacy 'Requests' sheet
             IXLWorksheet? requestsWs = workbook.Worksheets.FirstOrDefault(
-                ws => string.Equals(ws.Name, RequestsSheetName, StringComparison.OrdinalIgnoreCase));
+                    ws => string.Equals(ws.Name, SpecificRequestsSheetName, StringComparison.OrdinalIgnoreCase))
+                ?? workbook.Worksheets.FirstOrDefault(
+                    ws => string.Equals(ws.Name, LegacyRequestsSheetName, StringComparison.OrdinalIgnoreCase));
 
             if (lectorsWs is null)
             {
@@ -65,7 +82,8 @@ public sealed class ExcelSchedulerInputReader : ISchedulerInputReader
 
             if (requestsWs is null)
             {
-                headerErrors.Add($"Required worksheet '{RequestsSheetName}' was not found in '{Path.GetFileName(fullPath)}'.");
+                headerErrors.Add(
+                    $"Required worksheet '{SpecificRequestsSheetName}' (or legacy '{LegacyRequestsSheetName}') was not found in '{Path.GetFileName(fullPath)}'.");
             }
 
             if (headerErrors.Count > 0)
@@ -78,8 +96,10 @@ public sealed class ExcelSchedulerInputReader : ISchedulerInputReader
                 };
             }
 
-            List<RawLectorInputRow> lectorRows = ReadLectorsSheet(lectorsWs!, headerErrors, missingHeaders, cancellationToken);
-            List<RawRequestInputRow> requestRows = ReadRequestsSheet(requestsWs!, headerErrors, missingHeaders, cancellationToken);
+            (List<RawLectorInputRow> lectorRows, bool hasAvailabilityCols, bool hasSpecificReqFlagCol) =
+                ReadLectorsSheet(lectorsWs!, headerErrors, missingHeaders, cancellationToken);
+            List<RawRequestInputRow> requestRows =
+                ReadRequestsSheet(requestsWs!, headerErrors, missingHeaders, cancellationToken);
 
             return new ScheduleInputBatch
             {
@@ -87,23 +107,27 @@ public sealed class ExcelSchedulerInputReader : ISchedulerInputReader
                 LectorRows = lectorRows,
                 RequestRows = requestRows,
                 HeaderErrors = headerErrors,
-                MissingRequiredHeaders = missingHeaders
+                MissingRequiredHeaders = missingHeaders,
+                HasGeneralAvailabilityColumns = hasAvailabilityCols,
+                HasSpecificRequestFlagColumn = hasSpecificReqFlagCol,
+                RequestsSheetDisplayName = requestsWs!.Name
             };
         }, cancellationToken);
     }
 
-    private static List<RawLectorInputRow> ReadLectorsSheet(
-        IXLWorksheet ws,
-        List<string> headerErrors,
-        List<string> missingHeaders,
-        CancellationToken cancellationToken)
+    private static (List<RawLectorInputRow> Rows, bool HasAvailabilityColumns, bool HasSpecificRequestFlagColumn)
+        ReadLectorsSheet(
+            IXLWorksheet ws,
+            List<string> headerErrors,
+            List<string> missingHeaders,
+            CancellationToken cancellationToken)
     {
         IXLRange? usedRange = ws.RangeUsed();
         if (usedRange is null)
         {
             headerErrors.Add($"Worksheet '{ws.Name}' is empty. Expected header row on row 1.");
             missingHeaders.AddRange(RequiredLectorHeaders.Select(h => $"{LectorsSheetName}.{h}"));
-            return [];
+            return ([], false, false);
         }
 
         int headerRowNum = usedRange.FirstRow().RowNumber();
@@ -122,8 +146,12 @@ public sealed class ExcelSchedulerInputReader : ISchedulerInputReader
 
         if (missingHeaders.Count > 0 || headerErrors.Count > 0)
         {
-            return [];
+            return ([], false, false);
         }
+
+        bool hasAvailabilityColumns = GeneralAvailabilityHeaders.Any(colMap.ContainsKey);
+        bool hasSpecificRequestFlagColumn =
+            colMap.ContainsKey("has_specific_request") || colMap.ContainsKey("has_specific_requests");
 
         var rows = new List<RawLectorInputRow>();
         for (int r = headerRowNum + 1; r <= lastRowNum; r++)
@@ -136,10 +164,26 @@ public sealed class ExcelSchedulerInputReader : ISchedulerInputReader
             string? attended = GetCellString(xlRow, colMap, "attended_monthly_meeting", CellValueKind.Boolean);
             string? excused = GetCellString(xlRow, colMap, "excused_monthly_meeting", CellValueKind.Boolean);
 
+            string? harianPagi = GetCellString(xlRow, colMap, "harian_pagi", CellValueKind.Boolean);
+            string? harianSore = GetCellString(xlRow, colMap, "harian_sore", CellValueKind.Boolean);
+            string? harianKapanSaja = GetCellString(xlRow, colMap, "harian_kapan_saja", CellValueKind.Boolean);
+            string? mingguanPagi = GetCellString(xlRow, colMap, "mingguan_pagi", CellValueKind.Boolean);
+            string? mingguanSore = GetCellString(xlRow, colMap, "mingguan_sore", CellValueKind.Boolean);
+            string? mingguanKapanSaja = GetCellString(xlRow, colMap, "mingguan_kapan_saja", CellValueKind.Boolean);
+            string? hasSpecificRequest = GetCellString(xlRow, colMap, "has_specific_request", CellValueKind.Boolean)
+                ?? GetCellString(xlRow, colMap, "has_specific_requests", CellValueKind.Boolean);
+
             if (string.IsNullOrWhiteSpace(lectorId) &&
                 string.IsNullOrWhiteSpace(name) &&
                 string.IsNullOrWhiteSpace(attended) &&
-                string.IsNullOrWhiteSpace(excused))
+                string.IsNullOrWhiteSpace(excused) &&
+                string.IsNullOrWhiteSpace(harianPagi) &&
+                string.IsNullOrWhiteSpace(harianSore) &&
+                string.IsNullOrWhiteSpace(harianKapanSaja) &&
+                string.IsNullOrWhiteSpace(mingguanPagi) &&
+                string.IsNullOrWhiteSpace(mingguanSore) &&
+                string.IsNullOrWhiteSpace(mingguanKapanSaja) &&
+                string.IsNullOrWhiteSpace(hasSpecificRequest))
             {
                 continue;
             }
@@ -150,11 +194,18 @@ public sealed class ExcelSchedulerInputReader : ISchedulerInputReader
                 LectorId = lectorId,
                 Name = name,
                 AttendedMonthlyMeeting = attended,
-                ExcusedMonthlyMeeting = excused
+                ExcusedMonthlyMeeting = excused,
+                HarianPagi = harianPagi,
+                HarianSore = harianSore,
+                HarianKapanSaja = harianKapanSaja,
+                MingguanPagi = mingguanPagi,
+                MingguanSore = mingguanSore,
+                MingguanKapanSaja = mingguanKapanSaja,
+                HasSpecificRequest = hasSpecificRequest
             });
         }
 
-        return rows;
+        return (rows, hasAvailabilityColumns, hasSpecificRequestFlagColumn);
     }
 
     private static List<RawRequestInputRow> ReadRequestsSheet(
@@ -163,11 +214,12 @@ public sealed class ExcelSchedulerInputReader : ISchedulerInputReader
         List<string> missingHeaders,
         CancellationToken cancellationToken)
     {
+        string sheetName = ws.Name;
         IXLRange? usedRange = ws.RangeUsed();
         if (usedRange is null)
         {
-            headerErrors.Add($"Worksheet '{ws.Name}' is empty. Expected header row on row 1.");
-            missingHeaders.AddRange(RequiredRequestHeaders.Select(h => $"{RequestsSheetName}.{h}"));
+            headerErrors.Add($"Worksheet '{sheetName}' is empty. Expected header row on row 1.");
+            missingHeaders.AddRange(RequiredRequestHeaders.Select(h => $"{sheetName}.{h}"));
             return [];
         }
 
@@ -175,13 +227,13 @@ public sealed class ExcelSchedulerInputReader : ISchedulerInputReader
         int lastRowNum = usedRange.LastRow().RowNumber();
         int lastColNum = usedRange.LastColumn().ColumnNumber();
 
-        Dictionary<string, int> colMap = BuildHeaderColumnMap(ws.Row(headerRowNum), lastColNum, RequestsSheetName, headerErrors);
+        Dictionary<string, int> colMap = BuildHeaderColumnMap(ws.Row(headerRowNum), lastColNum, sheetName, headerErrors);
 
         foreach (string required in RequiredRequestHeaders)
         {
             if (!colMap.ContainsKey(required))
             {
-                missingHeaders.Add($"{RequestsSheetName}.{required}");
+                missingHeaders.Add($"{sheetName}.{required}");
             }
         }
 
@@ -210,6 +262,8 @@ public sealed class ExcelSchedulerInputReader : ISchedulerInputReader
             string? massType = GetCellString(xlRow, colMap, "mass_type", CellValueKind.Standard);
             string? weeklyDay = GetCellString(xlRow, colMap, "weekly_day", CellValueKind.Standard);
             string? specificDate = GetCellString(xlRow, colMap, "specific_date", CellValueKind.Date);
+            string? notes = GetCellString(xlRow, colMap, "notes", CellValueKind.Standard)
+                ?? GetCellString(xlRow, colMap, "catatan", CellValueKind.Standard);
 
             if (string.IsNullOrWhiteSpace(requestId) &&
                 string.IsNullOrWhiteSpace(lectorName) &&
@@ -224,7 +278,8 @@ public sealed class ExcelSchedulerInputReader : ISchedulerInputReader
                 string.IsNullOrWhiteSpace(timePeriod) &&
                 string.IsNullOrWhiteSpace(massType) &&
                 string.IsNullOrWhiteSpace(weeklyDay) &&
-                string.IsNullOrWhiteSpace(specificDate))
+                string.IsNullOrWhiteSpace(specificDate) &&
+                string.IsNullOrWhiteSpace(notes))
             {
                 continue;
             }
@@ -245,7 +300,8 @@ public sealed class ExcelSchedulerInputReader : ISchedulerInputReader
                 TimePeriod = timePeriod,
                 MassType = massType,
                 WeeklyDay = weeklyDay,
-                SpecificDate = specificDate
+                SpecificDate = specificDate,
+                Notes = notes
             });
         }
 
