@@ -10,7 +10,7 @@ namespace LectorTools.UI.Forms;
 /// <summary>
 /// Presentation form for Module B — Automated Duty Scheduler:
 /// template download, two-table .xlsx import, cycle selection, async schedule generation,
-/// 4-tab preview (Daily, Weekly, Duty Summary, Validation &amp; Warnings), and 4-sheet .xlsx export.
+/// 5-tab preview (Daily, Weekly, Duty Summary, Requests, Validation &amp; Warnings), and 4-sheet .xlsx export.
 /// Contains zero scheduling or validation logic.
 /// </summary>
 internal sealed class ScheduleGeneratorForm : Form
@@ -64,10 +64,12 @@ internal sealed class ScheduleGeneratorForm : Form
     private readonly TabPage _dailyTab;
     private readonly TabPage _weeklyTab;
     private readonly TabPage _summaryTab;
+    private readonly TabPage _requestsTab;
     private readonly TabPage _diagnosticsTab;
     private readonly DataGridView _dailyGrid;
     private readonly DataGridView _weeklyGrid;
     private readonly DataGridView _summaryGrid;
+    private readonly DataGridView _requestsGrid;
     private readonly DataGridView _diagnosticsGrid;
 
     // Status Strip
@@ -335,6 +337,7 @@ internal sealed class ScheduleGeneratorForm : Form
         _dailyTab = new TabPage("Daily Schedule");
         _weeklyTab = new TabPage("Weekly Schedule");
         _summaryTab = new TabPage("Duty Summary");
+        _requestsTab = new TabPage("Requests");
         _diagnosticsTab = new TabPage("Validation & Warnings");
 
         _dailyGrid = CreateReadOnlyGrid();
@@ -344,21 +347,25 @@ internal sealed class ScheduleGeneratorForm : Form
         _dailyGrid.CellEndEdit += HandleDailyGridCellEndEdit;
         _weeklyGrid = CreateReadOnlyGrid();
         _summaryGrid = CreateReadOnlyGrid();
+        _requestsGrid = CreateReadOnlyGrid();
         _diagnosticsGrid = CreateReadOnlyGrid();
 
         ConfigureDailyGrid(_dailyGrid);
         ConfigureWeeklyGrid(_weeklyGrid);
         ConfigureSummaryGrid(_summaryGrid);
+        ConfigureRequestsGrid(_requestsGrid);
         ConfigureDiagnosticsGrid(_diagnosticsGrid);
 
         _dailyTab.Controls.Add(_dailyGrid);
         _weeklyTab.Controls.Add(_weeklyGrid);
         _summaryTab.Controls.Add(_summaryGrid);
+        _requestsTab.Controls.Add(_requestsGrid);
         _diagnosticsTab.Controls.Add(_diagnosticsGrid);
 
         _tabControl.TabPages.Add(_dailyTab);
         _tabControl.TabPages.Add(_weeklyTab);
         _tabControl.TabPages.Add(_summaryTab);
+        _tabControl.TabPages.Add(_requestsTab);
         _tabControl.TabPages.Add(_diagnosticsTab);
 
         // Status Strip
@@ -596,6 +603,7 @@ internal sealed class ScheduleGeneratorForm : Form
                 _dailyTab.Text = "Daily Schedule (0)";
                 _weeklyTab.Text = "Weekly Schedule (0)";
                 _summaryTab.Text = "Duty Summary (0)";
+                _requestsTab.Text = "Requests (0)";
                 _diagnosticsTab.Text = $"Validation & Warnings ({result.ValidationErrors.Count})";
                 _tabControl.SelectedTab = _diagnosticsTab;
                 _exportButton.Enabled = false;
@@ -687,6 +695,42 @@ internal sealed class ScheduleGeneratorForm : Form
                 }
             }
 
+            foreach (LectorRequest req in result.ValidatedRequests)
+            {
+                string modeText = req.Mode == RequestMode.Exclude ? "exclude" : "include";
+                string priorityText = req.Mode == RequestMode.Exclude
+                    ? "—"
+                    : req.Priority.ToString(CultureInfo.InvariantCulture);
+                string massTypeText = req.MassType.HasValue
+                    ? req.MassType.Value.ToString().ToLowerInvariant()
+                    : "Any";
+                string exactTimeText = req.Time ?? "—";
+                string periodText = FormatRequestTimePeriod(req);
+                string effectiveTimeText = FormatRequestEffectiveTimes(req);
+                string otherFiltersText = FormatRequestOtherFilters(req);
+
+                int rowIdx = _requestsGrid.Rows.Add(
+                    req.SourceRowNumber,
+                    req.RequestId ?? "—",
+                    req.LectorName,
+                    modeText,
+                    priorityText,
+                    massTypeText,
+                    exactTimeText,
+                    periodText,
+                    effectiveTimeText,
+                    otherFiltersText);
+
+                if (req.Mode == RequestMode.Exclude)
+                {
+                    _requestsGrid.Rows[rowIdx].Cells[3].Style.ForeColor = ErrorTextColor;
+                }
+                else
+                {
+                    _requestsGrid.Rows[rowIdx].Cells[3].Style.ForeColor = SuccessTextColor;
+                }
+            }
+
             foreach (ScheduleWarning warning in result.Warnings)
             {
                 int rowIdx = _diagnosticsGrid.Rows.Add("Warning", warning.Category.ToString(), warning.Message);
@@ -697,6 +741,7 @@ internal sealed class ScheduleGeneratorForm : Form
             _dailyTab.Text = $"Daily Schedule ({result.DailyAssignments.Count})";
             _weeklyTab.Text = $"Weekly Schedule ({result.WeeklyAssignments.Count})";
             _summaryTab.Text = $"Duty Summary ({result.LectorSummaries.Count})";
+            _requestsTab.Text = $"Requests ({result.ValidatedRequests.Count})";
             _diagnosticsTab.Text = $"Validation & Warnings ({result.Warnings.Count})";
 
             if (result.Warnings.Count > 0)
@@ -803,6 +848,7 @@ internal sealed class ScheduleGeneratorForm : Form
         _dailyGrid.Rows.Clear();
         _weeklyGrid.Rows.Clear();
         _summaryGrid.Rows.Clear();
+        _requestsGrid.Rows.Clear();
         _diagnosticsGrid.Rows.Clear();
     }
 
@@ -1026,6 +1072,88 @@ internal sealed class ScheduleGeneratorForm : Form
         grid.Columns[5].FillWeight = 11;
         grid.Columns[6].FillWeight = 11;
         grid.Columns[7].FillWeight = 10;
+    }
+
+    private static void ConfigureRequestsGrid(DataGridView grid)
+    {
+        grid.Columns.Add("Row", "Row");
+        grid.Columns.Add("RequestId", "Request ID");
+        grid.Columns.Add("Lector", "Lector");
+        grid.Columns.Add("Mode", "Mode");
+        grid.Columns.Add("Priority", "Priority");
+        grid.Columns.Add("MassType", "Mass Type");
+        grid.Columns.Add("Time", "Time");
+        grid.Columns.Add("TimePeriod", "Time Period");
+        grid.Columns.Add("EffectiveTimes", "Effective Time Window");
+        grid.Columns.Add("OtherFilters", "Day / Dates / Weeks");
+
+        grid.Columns[0].FillWeight = 5;
+        grid.Columns[1].FillWeight = 9;
+        grid.Columns[2].FillWeight = 15;
+        grid.Columns[3].FillWeight = 8;
+        grid.Columns[4].FillWeight = 7;
+        grid.Columns[5].FillWeight = 9;
+        grid.Columns[6].FillWeight = 7;
+        grid.Columns[7].FillWeight = 10;
+        grid.Columns[8].FillWeight = 17;
+        grid.Columns[9].FillWeight = 13;
+    }
+
+    private static string FormatRequestTimePeriod(LectorRequest req)
+    {
+        if (!req.TimePeriod.HasValue)
+        {
+            return "—";
+        }
+
+        string canonical = MassTimePeriodMapping.ToCanonicalToken(req.TimePeriod.Value);
+        if (!string.IsNullOrWhiteSpace(req.RawTimePeriod) &&
+            !req.RawTimePeriod.Equals(canonical, StringComparison.OrdinalIgnoreCase))
+        {
+            return $"{canonical} ({req.RawTimePeriod})";
+        }
+
+        return canonical;
+    }
+
+    private static string FormatRequestEffectiveTimes(LectorRequest req)
+    {
+        if (req.Time is not null)
+        {
+            return req.Time;
+        }
+
+        if (req.TimePeriod.HasValue)
+        {
+            return MassTimePeriodMapping.Default.FormatEffectiveTimes(req.TimePeriod.Value, req.MassType);
+        }
+
+        return "Any time";
+    }
+
+    private static string FormatRequestOtherFilters(LectorRequest req)
+    {
+        var parts = new List<string>();
+        if (req.DayOfWeek.HasValue)
+        {
+            parts.Add(MassSlotGenerator.GetIndonesianDayName(req.DayOfWeek.Value));
+        }
+
+        if (req.DateStart.HasValue || req.DateEnd.HasValue)
+        {
+            string start = req.DateStart?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "…";
+            string end = req.DateEnd?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "…";
+            parts.Add(start == end ? start : $"{start}..{end}");
+        }
+
+        if (req.WeekStart.HasValue || req.WeekEnd.HasValue)
+        {
+            string start = req.WeekStart?.ToString(CultureInfo.InvariantCulture) ?? "…";
+            string end = req.WeekEnd?.ToString(CultureInfo.InvariantCulture) ?? "…";
+            parts.Add(start == end ? $"W{start}" : $"W{start}..W{end}");
+        }
+
+        return parts.Count > 0 ? string.Join(" | ", parts) : "All slots";
     }
 
     private static void ConfigureDiagnosticsGrid(DataGridView grid)
