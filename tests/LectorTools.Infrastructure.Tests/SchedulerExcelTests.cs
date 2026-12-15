@@ -65,9 +65,10 @@ public sealed class SchedulerExcelTests : IDisposable
                 [
                     "request_id", "lector_name", "request_mode", "priority",
                     "week_start", "week_end", "date_start", "date_end",
-                    "day_of_week", "time", "mass_type", "time_period"
+                    "day_of_week", "time", "mass_type", "time_period",
+                    "weekly_day", "specific_date"
                 ],
-                Enumerable.Range(1, 12).Select(c => requestsWs.Cell(1, c).GetString()).ToArray());
+                Enumerable.Range(1, 14).Select(c => requestsWs.Cell(1, c).GetString()).ToArray());
             Assert.Equal(1, requestsWs.RangeUsed()!.LastRow().RowNumber());
 
             // Domain rule: Never include 'Wilayah' anywhere in template
@@ -308,10 +309,28 @@ public sealed class SchedulerExcelTests : IDisposable
             Assert.True(periodDv.InCellDropdown);
             Assert.Equal("\"pagi,sore\"", periodDv.MinValue);
 
+            IXLDataValidation weeklyDayDv = requestsWs.Cell(2, 13).GetDataValidation();
+            Assert.Equal(XLAllowedValues.List, weeklyDayDv.AllowedValues);
+            Assert.True(weeklyDayDv.InCellDropdown);
+            Assert.Equal("\"Sabtu,Minggu\"", weeklyDayDv.MinValue);
+
+            IXLDataValidation specificDateDv = requestsWs.Cell(2, 14).GetDataValidation();
+            Assert.Equal(XLAllowedValues.Date, specificDateDv.AllowedValues);
+            Assert.Equal(XLOperator.Between, specificDateDv.Operator);
+            Assert.True(specificDateDv.IgnoreBlanks);
+            Assert.Equal("yyyy-MM-dd", requestsWs.Column(14).Style.DateFormat.Format);
+
             // Confirm validation covers rows 2..1000
             IXLDataValidation lastRowLectorDv = requestsWs.Cell(ExcelSchedulerTemplateGenerator.ValidationLastRow, 2).GetDataValidation();
             Assert.Equal(XLAllowedValues.List, lastRowLectorDv.AllowedValues);
             Assert.Equal($"={ExcelSchedulerTemplateGenerator.LectorNamesDefinedName}", lastRowLectorDv.MinValue);
+
+            IXLDataValidation lastRowWeeklyDayDv = requestsWs.Cell(ExcelSchedulerTemplateGenerator.ValidationLastRow, 13).GetDataValidation();
+            Assert.Equal(XLAllowedValues.List, lastRowWeeklyDayDv.AllowedValues);
+            Assert.Equal("\"Sabtu,Minggu\"", lastRowWeeklyDayDv.MinValue);
+
+            IXLDataValidation lastRowSpecificDateDv = requestsWs.Cell(ExcelSchedulerTemplateGenerator.ValidationLastRow, 14).GetDataValidation();
+            Assert.Equal(XLAllowedValues.Date, lastRowSpecificDateDv.AllowedValues);
         }
 
         // Verify raw OOXML inside the .xlsx archive has valid <definedName> and non-overlapping <dataValidation> entries
@@ -339,9 +358,9 @@ public sealed class SchedulerExcelTests : IDisposable
             .Where(e => e.Name.LocalName == "dataValidation")
             .ToList();
 
-        // Exactly 12 columns (A..L), no duplicate or overlapping sqref entries
-        Assert.Equal(12, dataValidations.Count);
-        Assert.Equal(12, dataValidations.Select(e => e.Attribute("sqref")?.Value).Distinct().Count());
+        // Exactly 14 columns (A..N), no duplicate or overlapping sqref entries
+        Assert.Equal(14, dataValidations.Count);
+        Assert.Equal(14, dataValidations.Select(e => e.Attribute("sqref")?.Value).Distinct().Count());
 
         XElement lectorXmlDv = Assert.Single(dataValidations, e => e.Attribute("sqref")?.Value == "B2:B1000");
         Assert.Equal("list", lectorXmlDv.Attribute("type")?.Value);
@@ -350,6 +369,14 @@ public sealed class SchedulerExcelTests : IDisposable
         XElement periodXmlDv = Assert.Single(dataValidations, e => e.Attribute("sqref")?.Value == "L2:L1000");
         Assert.Equal("list", periodXmlDv.Attribute("type")?.Value);
         Assert.Equal("\"pagi,sore\"", periodXmlDv.Elements().First(c => c.Name.LocalName == "formula1").Value);
+
+        XElement weeklyDayXmlDv = Assert.Single(dataValidations, e => e.Attribute("sqref")?.Value == "M2:M1000");
+        Assert.Equal("list", weeklyDayXmlDv.Attribute("type")?.Value);
+        Assert.Equal("\"Sabtu,Minggu\"", weeklyDayXmlDv.Elements().First(c => c.Name.LocalName == "formula1").Value);
+
+        XElement specificDateXmlDv = Assert.Single(dataValidations, e => e.Attribute("sqref")?.Value == "N2:N1000");
+        Assert.Equal("date", specificDateXmlDv.Attribute("type")?.Value);
+        Assert.Equal("1", specificDateXmlDv.Attribute("allowBlank")?.Value);
     }
 
     [Fact]
@@ -481,6 +508,143 @@ public sealed class SchedulerExcelTests : IDisposable
         Assert.Single(batch.RequestRows);
         Assert.Equal("07:00", batch.RequestRows[0].Time);
         Assert.Null(batch.RequestRows[0].TimePeriod);
+
+        ScheduleGenerationResult result = _scheduleGenerator.Generate(
+            batch,
+            ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 1));
+
+        Assert.True(result.IsValid);
+        Assert.Empty(result.Warnings);
+        Assert.Equal(17, result.FilledDailySlots);
+        Assert.Equal(12, result.FilledWeeklyPositions);
+    }
+
+    [Fact]
+    public async Task SchedulerTemplate_WeeklyDayAndSpecificDate_RoundTripAndScheduleEndToEnd()
+    {
+        string templatePath = Path.Combine(_tempDir, "Scheduler_WeeklyDay_SpecificDate.xlsx");
+        await _templateGenerator.GenerateTemplateAsync(templatePath);
+
+        using (var wb = new XLWorkbook(templatePath))
+        {
+            IXLWorksheet lectorsWs = wb.Worksheet(ExcelSchedulerTemplateGenerator.LectorsSheetName);
+            lectorsWs.Cell(2, 1).Value = "Maria";
+            lectorsWs.Cell(2, 2).Value = true;
+            lectorsWs.Cell(2, 3).Value = false;
+
+            lectorsWs.Cell(3, 1).Value = "Andi";
+            lectorsWs.Cell(3, 2).Value = true;
+            lectorsWs.Cell(3, 3).Value = false;
+
+            lectorsWs.Cell(4, 1).Value = "Budi";
+            lectorsWs.Cell(4, 2).Value = true;
+            lectorsWs.Cell(4, 3).Value = false;
+
+            IXLWorksheet requestsWs = wb.Worksheet(ExcelSchedulerTemplateGenerator.RequestsSheetName);
+            // Row 2: Maria excludes Saturday Weekly Mass
+            requestsWs.Cell(2, 1).Value = "REQ-WD-1";
+            requestsWs.Cell(2, 2).Value = "Maria";
+            requestsWs.Cell(2, 3).Value = "exclude";
+            requestsWs.Cell(2, 11).Value = "mingguan";
+            requestsWs.Cell(2, 13).Value = "Sabtu";
+
+            // Row 3: Maria prefers exact Sunday 2026-06-07 (stored as Excel DateTime)
+            requestsWs.Cell(3, 1).Value = "REQ-SD-1";
+            requestsWs.Cell(3, 2).Value = "Maria";
+            requestsWs.Cell(3, 3).Value = "include";
+            requestsWs.Cell(3, 4).Value = 10;
+            requestsWs.Cell(3, 11).Value = "mingguan";
+            requestsWs.Cell(3, 13).Value = "Minggu";
+            requestsWs.Cell(3, 14).Value = new DateTime(2026, 6, 7);
+
+            // Row 4: Andi excluded from exact Wednesday 2026-06-03 Daily Mass
+            requestsWs.Cell(4, 1).Value = "REQ-SD-2";
+            requestsWs.Cell(4, 2).Value = "Andi";
+            requestsWs.Cell(4, 3).Value = "exclude";
+            requestsWs.Cell(4, 11).Value = "harian";
+            requestsWs.Cell(4, 14).Value = new DateTime(2026, 6, 3);
+
+            wb.Save();
+        }
+
+        ScheduleInputBatch batch = await _inputReader.ReadAsync(templatePath);
+        Assert.Empty(batch.HeaderErrors);
+        Assert.Equal(3, batch.RequestRows.Count);
+        Assert.Equal("Sabtu", batch.RequestRows[0].WeeklyDay);
+        Assert.Null(batch.RequestRows[0].SpecificDate);
+        Assert.Equal("Minggu", batch.RequestRows[1].WeeklyDay);
+        Assert.Equal("2026-06-07", batch.RequestRows[1].SpecificDate);
+        Assert.Null(batch.RequestRows[2].WeeklyDay);
+        Assert.Equal("2026-06-03", batch.RequestRows[2].SpecificDate);
+
+        ScheduleGenerationResult result = _scheduleGenerator.Generate(
+            batch,
+            ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 1));
+
+        Assert.True(result.IsValid);
+        Assert.Empty(result.Warnings);
+        Assert.Equal(3, result.ValidatedRequests.Count);
+        Assert.Equal(WeeklyMassDay.Sabtu, result.ValidatedRequests[0].WeeklyDay);
+        Assert.Equal(new DateOnly(2026, 6, 7), result.ValidatedRequests[1].SpecificDate);
+
+        Assert.DoesNotContain(result.WeeklyAssignments, a =>
+            a.Slot.DayOfWeek == DayOfWeek.Saturday && (a.Lector1Name == "Maria" || a.Lector2Name == "Maria"));
+        Assert.Contains(result.WeeklyAssignments, a =>
+            a.Slot.Date == new DateOnly(2026, 6, 7) && (a.Lector1Name == "Maria" || a.Lector2Name == "Maria"));
+        Assert.DoesNotContain(result.DailyAssignments, a =>
+            a.Slot.Date == new DateOnly(2026, 6, 3) && a.LectorName == "Andi");
+    }
+
+    [Fact]
+    public async Task SchedulerInputReader_Legacy12ColumnWorkbookWithoutWeeklyDayAndSpecificDate_RemainsFullyBackwardCompatible()
+    {
+        string legacyPath = Path.Combine(_tempDir, "Legacy_12Col_Scheduler_Input.xlsx");
+
+        // Build a 12-column workbook (with time_period, without weekly_day or specific_date)
+        using (var wb = new XLWorkbook())
+        {
+            IXLWorksheet lectorsWs = wb.Worksheets.Add("Lectors");
+            lectorsWs.Cell(1, 1).Value = "name";
+            lectorsWs.Cell(1, 2).Value = "attended_monthly_meeting";
+            lectorsWs.Cell(1, 3).Value = "excused_monthly_meeting";
+
+            lectorsWs.Cell(2, 1).Value = "Maria";
+            lectorsWs.Cell(2, 2).Value = true;
+            lectorsWs.Cell(2, 3).Value = false;
+
+            lectorsWs.Cell(3, 1).Value = "Andi";
+            lectorsWs.Cell(3, 2).Value = true;
+            lectorsWs.Cell(3, 3).Value = false;
+
+            IXLWorksheet requestsWs = wb.Worksheets.Add("Requests");
+            string[] headers12 =
+            [
+                "request_id", "lector_name", "request_mode", "priority",
+                "week_start", "week_end", "date_start", "date_end",
+                "day_of_week", "time", "mass_type", "time_period"
+            ];
+            for (int c = 0; c < headers12.Length; c++)
+            {
+                requestsWs.Cell(1, c + 1).Value = headers12[c];
+            }
+
+            requestsWs.Cell(2, 1).Value = "LEGACY-12";
+            requestsWs.Cell(2, 2).Value = "Maria";
+            requestsWs.Cell(2, 3).Value = "include";
+            requestsWs.Cell(2, 4).Value = 5;
+            requestsWs.Cell(2, 11).Value = "mingguan";
+            requestsWs.Cell(2, 12).Value = "pagi";
+
+            wb.SaveAs(legacyPath);
+        }
+
+        ScheduleInputBatch batch = await _inputReader.ReadAsync(legacyPath);
+        Assert.Empty(batch.HeaderErrors);
+        Assert.Empty(batch.MissingRequiredHeaders);
+        Assert.Single(batch.RequestRows);
+        Assert.Equal("pagi", batch.RequestRows[0].TimePeriod);
+        Assert.Null(batch.RequestRows[0].WeeklyDay);
+        Assert.Null(batch.RequestRows[0].SpecificDate);
 
         ScheduleGenerationResult result = _scheduleGenerator.Generate(
             batch,

@@ -37,7 +37,9 @@ public sealed class SchedulerTests
         string? time = null,
         string? massType = null,
         string? requestId = null,
-        string? timePeriod = null) => new()
+        string? timePeriod = null,
+        string? weeklyDay = null,
+        string? specificDate = null) => new()
     {
         SourceRowNumber = row,
         RequestId = requestId,
@@ -51,7 +53,9 @@ public sealed class SchedulerTests
         DayOfWeek = dayOfWeek,
         Time = time,
         TimePeriod = timePeriod,
-        MassType = massType
+        MassType = massType,
+        WeeklyDay = weeklyDay,
+        SpecificDate = specificDate
     };
 
     [Fact]
@@ -724,5 +728,354 @@ public sealed class SchedulerTests
 
         // Budi's exact-time 05:30 include continues to work
         Assert.Contains(result.DailyAssignments, a => a.LectorName == "Budi" && a.Slot.Time == "05:30");
+    }
+
+    [Fact]
+    public void MatchesSlot_WeeklyDay_MatchesOnlyMingguanSaturdayOrSunday_AndBlankAllowsBoth()
+    {
+        // 2026-06-01 (Mon) to 2026-06-07 (Sun): 17 Daily + 6 Weekly (2 Sat + 4 Sun)
+        IReadOnlyList<MassSlot> slots = MassSlotGenerator.GenerateSlots(
+            ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 1));
+
+        var sabtuMingguan = new LectorRequest
+        {
+            SourceRowNumber = 2,
+            LectorId = 1,
+            LectorName = "Maria",
+            Mode = RequestMode.Include,
+            Priority = 1,
+            MassType = MassType.Mingguan,
+            WeeklyDay = WeeklyMassDay.Sabtu
+        };
+        List<MassSlot> matchedSabtu = slots.Where(s => sabtuMingguan.MatchesSlot(s)).ToList();
+        Assert.Equal(2, matchedSabtu.Count);
+        Assert.All(matchedSabtu, s =>
+        {
+            Assert.Equal(MassType.Mingguan, s.MassType);
+            Assert.Equal(DayOfWeek.Saturday, s.DayOfWeek);
+        });
+
+        var mingguMingguan = new LectorRequest
+        {
+            SourceRowNumber = 3,
+            LectorId = 1,
+            LectorName = "Maria",
+            Mode = RequestMode.Include,
+            Priority = 1,
+            MassType = MassType.Mingguan,
+            WeeklyDay = WeeklyMassDay.Minggu
+        };
+        List<MassSlot> matchedMinggu = slots.Where(s => mingguMingguan.MatchesSlot(s)).ToList();
+        Assert.Equal(4, matchedMinggu.Count);
+        Assert.All(matchedMinggu, s =>
+        {
+            Assert.Equal(MassType.Mingguan, s.MassType);
+            Assert.Equal(DayOfWeek.Sunday, s.DayOfWeek);
+        });
+
+        // Empty weekly_day with mass_type = mingguan allows both Saturday and Sunday
+        var anyWeeklyDay = new LectorRequest
+        {
+            SourceRowNumber = 4,
+            LectorId = 1,
+            LectorName = "Maria",
+            Mode = RequestMode.Include,
+            Priority = 1,
+            MassType = MassType.Mingguan,
+            WeeklyDay = null
+        };
+        List<MassSlot> matchedAnyWeekly = slots.Where(s => anyWeeklyDay.MatchesSlot(s)).ToList();
+        Assert.Equal(6, matchedAnyWeekly.Count);
+        Assert.Contains(matchedAnyWeekly, s => s.DayOfWeek == DayOfWeek.Saturday);
+        Assert.Contains(matchedAnyWeekly, s => s.DayOfWeek == DayOfWeek.Sunday);
+
+        // Even when mass_type is blank, weekly_day still only matches Weekly Mass (never Sat morning Daily Mass)
+        var sabtuBlankMassType = new LectorRequest
+        {
+            SourceRowNumber = 5,
+            LectorId = 1,
+            LectorName = "Maria",
+            Mode = RequestMode.Include,
+            Priority = 1,
+            MassType = null,
+            WeeklyDay = WeeklyMassDay.Sabtu
+        };
+        List<MassSlot> matchedSabtuBlank = slots.Where(s => sabtuBlankMassType.MatchesSlot(s)).ToList();
+        Assert.Equal(2, matchedSabtuBlank.Count);
+        Assert.All(matchedSabtuBlank, s =>
+        {
+            Assert.Equal(MassType.Mingguan, s.MassType);
+            Assert.Equal(DayOfWeek.Saturday, s.DayOfWeek);
+        });
+    }
+
+    [Fact]
+    public void Validator_WeeklyDay_AcceptsCaseInsensitiveWhitespace_RejectsUnsupportedValuesAndHarianConflict()
+    {
+        var validBatch = new ScheduleInputBatch
+        {
+            LectorRows = [Lector(2, "Maria", "true", "false")],
+            RequestRows =
+            [
+                Request(2, "Maria", "include", massType: "mingguan", weeklyDay: "  Sabtu  "),
+                Request(3, "Maria", "exclude", weeklyDay: " MINGGU ")
+            ]
+        };
+
+        ScheduleValidationResult valid = _validator.Validate(validBatch);
+        Assert.True(valid.IsValid);
+        Assert.Equal(2, valid.Requests.Count);
+        Assert.Equal(WeeklyMassDay.Sabtu, valid.Requests[0].WeeklyDay);
+        Assert.Equal("Sabtu", valid.Requests[0].RawWeeklyDay);
+        Assert.Equal(WeeklyMassDay.Minggu, valid.Requests[1].WeeklyDay);
+        Assert.Equal("MINGGU", valid.Requests[1].RawWeeklyDay);
+
+        // Unsupported values and weekly_day combined with mass_type = harian must be rejected
+        var invalidBatch = new ScheduleInputBatch
+        {
+            LectorRows = [Lector(2, "Maria", "true", "false")],
+            RequestRows =
+            [
+                Request(2, "Maria", "include", weeklyDay: "Senin"),
+                Request(3, "Maria", "exclude", weeklyDay: "Friday"),
+                Request(4, "Maria", "include", weeklyDay: "invalid"),
+                Request(5, "Maria", "include", massType: "harian", weeklyDay: "Sabtu")
+            ]
+        };
+
+        ScheduleValidationResult invalid = _validator.Validate(invalidBatch);
+        Assert.False(invalid.IsValid);
+        Assert.Equal(4, invalid.Errors.Count);
+        Assert.All(invalid.Errors, e =>
+        {
+            Assert.Equal("Requests", e.SheetName);
+            Assert.Equal("weekly_day", e.FieldName);
+        });
+        Assert.Contains("harian", invalid.Errors[3].Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Scheduler_WeeklyDayIncludeAndExcludeRequests_RespectSaturdayAndSundayPreferences()
+    {
+        var batch = new ScheduleInputBatch
+        {
+            LectorRows =
+            [
+                Lector(2, "Maria", "true", "false"),
+                Lector(3, "Andi", "true", "false"),
+                Lector(4, "Budi", "true", "false")
+            ],
+            RequestRows =
+            [
+                // Maria excludes Saturday Weekly Mass and prefers Sunday Weekly Mass
+                Request(2, "Maria", "exclude", massType: "mingguan", weeklyDay: "Sabtu", requestId: "REQ-M-NO-SAT"),
+                Request(3, "Maria", "include", priority: "10", massType: "mingguan", weeklyDay: "Minggu", requestId: "REQ-M-SUN"),
+                // Andi excludes Sunday Weekly Mass and prefers Saturday Weekly Mass
+                Request(4, "Andi", "exclude", massType: "mingguan", weeklyDay: "Minggu", requestId: "REQ-A-NO-SUN"),
+                Request(5, "Andi", "include", priority: "10", massType: "mingguan", weeklyDay: "Sabtu", requestId: "REQ-A-SAT")
+                // Budi has no weekly_day restriction (eligible for both Saturday and Sunday)
+            ]
+        };
+
+        ScheduleGenerationResult result = _generator.Generate(
+            batch,
+            ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 1));
+
+        Assert.True(result.IsValid);
+        Assert.Empty(result.Warnings);
+
+        // Maria never on Saturday Weekly Mass, and assigned on Sunday Weekly Mass
+        Assert.DoesNotContain(result.WeeklyAssignments, a =>
+            a.Slot.DayOfWeek == DayOfWeek.Saturday && (a.Lector1Name == "Maria" || a.Lector2Name == "Maria"));
+        Assert.Contains(result.WeeklyAssignments, a =>
+            a.Slot.DayOfWeek == DayOfWeek.Sunday && (a.Lector1Name == "Maria" || a.Lector2Name == "Maria"));
+
+        // Andi never on Sunday Weekly Mass, and assigned on Saturday Weekly Mass
+        Assert.DoesNotContain(result.WeeklyAssignments, a =>
+            a.Slot.DayOfWeek == DayOfWeek.Sunday && (a.Lector1Name == "Andi" || a.Lector2Name == "Andi"));
+        Assert.Contains(result.WeeklyAssignments, a =>
+            a.Slot.DayOfWeek == DayOfWeek.Saturday && (a.Lector1Name == "Andi" || a.Lector2Name == "Andi"));
+    }
+
+    [Fact]
+    public void MatchesSlot_AndScheduler_SpecificDate_IncludeAndExcludeForDailyAndWeeklyMasses()
+    {
+        var wednesday = new DateOnly(2026, 6, 3);
+        var saturday = new DateOnly(2026, 6, 6);
+        var sunday = new DateOnly(2026, 6, 7);
+
+        IReadOnlyList<MassSlot> slots = MassSlotGenerator.GenerateSlots(
+            ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 1));
+
+        // Exact date on Wednesday matches only Wednesday Daily Mass slots (3)
+        var wedReq = new LectorRequest
+        {
+            SourceRowNumber = 2,
+            LectorId = 1,
+            LectorName = "Maria",
+            Mode = RequestMode.Include,
+            Priority = 1,
+            SpecificDate = wednesday
+        };
+        List<MassSlot> wedMatches = slots.Where(s => wedReq.MatchesSlot(s)).ToList();
+        Assert.Equal(3, wedMatches.Count);
+        Assert.All(wedMatches, s =>
+        {
+            Assert.Equal(wednesday, s.Date);
+            Assert.Equal(MassType.Harian, s.MassType);
+        });
+
+        // Exact date on Saturday with blank mass_type matches both Sat Daily (2) and Sat Weekly (2) = 4 slots
+        var satReq = new LectorRequest
+        {
+            SourceRowNumber = 3,
+            LectorId = 1,
+            LectorName = "Maria",
+            Mode = RequestMode.Include,
+            Priority = 1,
+            SpecificDate = saturday
+        };
+        Assert.Equal(4, slots.Count(s => satReq.MatchesSlot(s)));
+
+        // End-to-end scheduling: specific_date include & exclude for both Daily and Weekly Masses
+        var batch = new ScheduleInputBatch
+        {
+            LectorRows =
+            [
+                Lector(2, "Maria", "true", "false"),
+                Lector(3, "Andi", "true", "false"),
+                Lector(4, "Budi", "true", "false")
+            ],
+            RequestRows =
+            [
+                // Maria excluded from all slots on Wednesday 2026-06-03 (Daily)
+                Request(2, "Maria", "exclude", specificDate: "2026-06-03"),
+                // Maria strongly prefers Sunday 2026-06-07 (Weekly)
+                Request(3, "Maria", "include", priority: "10", massType: "mingguan", specificDate: "2026-06-07"),
+                // Andi excluded from Sunday 2026-06-07 (Weekly)
+                Request(4, "Andi", "exclude", massType: "mingguan", specificDate: "2026-06-07"),
+                // Andi strongly prefers Wednesday 2026-06-03 Daily Mass
+                Request(5, "Andi", "include", priority: "10", massType: "harian", specificDate: "2026-06-03")
+            ]
+        };
+
+        ScheduleGenerationResult result = _generator.Generate(
+            batch,
+            ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 1));
+
+        Assert.True(result.IsValid);
+        Assert.Empty(result.Warnings);
+
+        Assert.DoesNotContain(result.DailyAssignments, a => a.Slot.Date == wednesday && a.LectorName == "Maria");
+        Assert.Contains(result.WeeklyAssignments, a => a.Slot.Date == sunday && (a.Lector1Name == "Maria" || a.Lector2Name == "Maria"));
+        Assert.DoesNotContain(result.WeeklyAssignments, a => a.Slot.Date == sunday && (a.Lector1Name == "Andi" || a.Lector2Name == "Andi"));
+        Assert.Contains(result.DailyAssignments, a => a.Slot.Date == wednesday && a.LectorName == "Andi");
+    }
+
+    [Fact]
+    public void Validator_SpecificDate_ValidatesFormatAndDateRangeConsistency()
+    {
+        var validBatch = new ScheduleInputBatch
+        {
+            LectorRows = [Lector(2, "Maria", "true", "false")],
+            RequestRows =
+            [
+                // Inside [date_start, date_end]
+                Request(2, "Maria", "include", dateStart: "2026-06-01", dateEnd: "2026-06-15", specificDate: "2026-06-07"),
+                // Equal to boundary date_start
+                Request(3, "Maria", "include", dateStart: "2026-06-01", dateEnd: "2026-06-15", specificDate: "2026-06-01"),
+                // Equal to boundary date_end
+                Request(4, "Maria", "include", dateStart: "2026-06-01", dateEnd: "2026-06-15", specificDate: "2026-06-15"),
+                // With date_start only
+                Request(5, "Maria", "include", dateStart: "2026-06-05", specificDate: "2026-06-10"),
+                // With date_end only
+                Request(6, "Maria", "include", dateEnd: "2026-06-10", specificDate: "2026-06-05")
+            ]
+        };
+
+        ScheduleValidationResult valid = _validator.Validate(validBatch);
+        Assert.True(valid.IsValid);
+        Assert.Equal(5, valid.Requests.Count);
+        Assert.Equal(new DateOnly(2026, 6, 7), valid.Requests[0].SpecificDate);
+
+        // Malformed dates and out-of-range combinations must fail validation
+        var invalidBatch = new ScheduleInputBatch
+        {
+            LectorRows = [Lector(2, "Maria", "true", "false")],
+            RequestRows =
+            [
+                Request(2, "Maria", "include", specificDate: "not-a-date"),
+                Request(3, "Maria", "exclude", specificDate: "2026-02-30"),
+                Request(4, "Maria", "include", dateStart: "2026-06-05", dateEnd: "2026-06-15", specificDate: "2026-06-04"),
+                Request(5, "Maria", "include", dateStart: "2026-06-05", dateEnd: "2026-06-15", specificDate: "2026-06-16"),
+                Request(6, "Maria", "include", dateStart: "2026-06-10", specificDate: "2026-06-09"),
+                Request(7, "Maria", "include", dateEnd: "2026-06-10", specificDate: "2026-06-11")
+            ]
+        };
+
+        ScheduleValidationResult invalid = _validator.Validate(invalidBatch);
+        Assert.False(invalid.IsValid);
+        Assert.Equal(6, invalid.Errors.Count);
+        Assert.All(invalid.Errors, e =>
+        {
+            Assert.Equal("Requests", e.SheetName);
+            Assert.Equal("specific_date", e.FieldName);
+        });
+    }
+
+    [Fact]
+    public void MatchesSlot_CombinedSpecificDateAndWeeklyDay_EvaluatesConjunction()
+    {
+        var saturday = new DateOnly(2026, 6, 6);
+        var sunday = new DateOnly(2026, 6, 7);
+        var wednesday = new DateOnly(2026, 6, 3);
+
+        IReadOnlyList<MassSlot> slots = MassSlotGenerator.GenerateSlots(
+            ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 1));
+
+        // Saturday specific_date + weekly_day = Sabtu => matches Saturday Weekly Mass on that date (2 slots)
+        var satMatch = new LectorRequest
+        {
+            SourceRowNumber = 2,
+            LectorId = 1,
+            LectorName = "Maria",
+            Mode = RequestMode.Include,
+            Priority = 1,
+            WeeklyDay = WeeklyMassDay.Sabtu,
+            SpecificDate = saturday
+        };
+        List<MassSlot> satSlots = slots.Where(s => satMatch.MatchesSlot(s)).ToList();
+        Assert.Equal(2, satSlots.Count);
+        Assert.All(satSlots, s =>
+        {
+            Assert.Equal(saturday, s.Date);
+            Assert.Equal(MassType.Mingguan, s.MassType);
+        });
+
+        // Sunday specific_date + weekly_day = Sabtu => conjunction matches 0 slots
+        var mismatch = new LectorRequest
+        {
+            SourceRowNumber = 3,
+            LectorId = 1,
+            LectorName = "Maria",
+            Mode = RequestMode.Include,
+            Priority = 1,
+            WeeklyDay = WeeklyMassDay.Sabtu,
+            SpecificDate = sunday
+        };
+        Assert.DoesNotContain(slots, s => mismatch.MatchesSlot(s));
+
+        // Weekday specific_date + weekly_day = Minggu => conjunction matches 0 slots
+        var weekdayMismatch = new LectorRequest
+        {
+            SourceRowNumber = 4,
+            LectorId = 1,
+            LectorName = "Maria",
+            Mode = RequestMode.Include,
+            Priority = 1,
+            WeeklyDay = WeeklyMassDay.Minggu,
+            SpecificDate = wednesday
+        };
+        Assert.DoesNotContain(slots, s => weekdayMismatch.MatchesSlot(s));
     }
 }
