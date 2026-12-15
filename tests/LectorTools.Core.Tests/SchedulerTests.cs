@@ -36,7 +36,8 @@ public sealed class SchedulerTests
         string? dayOfWeek = null,
         string? time = null,
         string? massType = null,
-        string? requestId = null) => new()
+        string? requestId = null,
+        string? timePeriod = null) => new()
     {
         SourceRowNumber = row,
         RequestId = requestId,
@@ -49,6 +50,7 @@ public sealed class SchedulerTests
         DateEnd = dateEnd,
         DayOfWeek = dayOfWeek,
         Time = time,
+        TimePeriod = timePeriod,
         MassType = massType
     };
 
@@ -459,5 +461,268 @@ public sealed class SchedulerTests
         Assert.Equal(6, plan.FieldColumnIndices[CanonicalSlotField.Substitute]);
         Assert.Equal(7, plan.FieldColumnIndices[CanonicalSlotField.EmptySlot]);
         Assert.Equal(8, plan.FieldColumnIndices[CanonicalSlotField.Notes]);
+    }
+
+    [Fact]
+    public void MassTimePeriodMapping_DefaultMappingMatchesParishSchedule_AndSupportsCustomConfiguration()
+    {
+        MassTimePeriodMapping mapping = MassTimePeriodMapping.Default;
+
+        Assert.Equal(["05:30", "06:00"], mapping.GetTimes(MassType.Harian, MassTimePeriod.Pagi));
+        Assert.Equal(["17:30"], mapping.GetTimes(MassType.Harian, MassTimePeriod.Sore));
+        Assert.Equal(["07:00", "09:00"], mapping.GetTimes(MassType.Mingguan, MassTimePeriod.Pagi));
+        Assert.Equal(["16:30", "18:30"], mapping.GetTimes(MassType.Mingguan, MassTimePeriod.Sore));
+
+        // Verify isolated configurability (e.g., if Daily Mass evening time is later changed to 18:00)
+        var customMapping = new MassTimePeriodMapping(
+            new Dictionary<(MassType, MassTimePeriod), IReadOnlyList<string>>
+            {
+                [(MassType.Harian, MassTimePeriod.Pagi)] = ["05:30", "06:00"],
+                [(MassType.Harian, MassTimePeriod.Sore)] = ["18:00"],
+                [(MassType.Mingguan, MassTimePeriod.Pagi)] = ["07:00", "09:00"],
+                [(MassType.Mingguan, MassTimePeriod.Sore)] = ["16:30", "18:30"]
+            });
+
+        Assert.True(customMapping.Matches(MassType.Harian, MassTimePeriod.Sore, "18:00"));
+        Assert.False(customMapping.Matches(MassType.Harian, MassTimePeriod.Sore, "17:30"));
+    }
+
+    [Fact]
+    public void TimePeriodMatching_HarianAndMingguanPagiSore_MatchesExpectedSlotsOnly()
+    {
+        var config = ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 1);
+        IReadOnlyList<MassSlot> slots = MassSlotGenerator.GenerateSlots(config);
+
+        var harianPagi = new LectorRequest
+        {
+            SourceRowNumber = 2,
+            LectorId = 1,
+            LectorName = "Maria",
+            Mode = RequestMode.Include,
+            Priority = 1,
+            MassType = MassType.Harian,
+            TimePeriod = MassTimePeriod.Pagi
+        };
+        List<MassSlot> matchedHarianPagi = slots.Where(s => harianPagi.MatchesSlot(s)).ToList();
+        Assert.Equal(12, matchedHarianPagi.Count); // Mon-Sat x (05:30, 06:00)
+        Assert.All(matchedHarianPagi, s =>
+        {
+            Assert.Equal(MassType.Harian, s.MassType);
+            Assert.Contains(s.Time, new[] { "05:30", "06:00" });
+        });
+
+        var harianSore = new LectorRequest
+        {
+            SourceRowNumber = 3,
+            LectorId = 1,
+            LectorName = "Maria",
+            Mode = RequestMode.Include,
+            Priority = 1,
+            MassType = MassType.Harian,
+            TimePeriod = MassTimePeriod.Sore
+        };
+        List<MassSlot> matchedHarianSore = slots.Where(s => harianSore.MatchesSlot(s)).ToList();
+        Assert.Equal(5, matchedHarianSore.Count); // Mon-Fri x 17:30
+        Assert.All(matchedHarianSore, s =>
+        {
+            Assert.Equal(MassType.Harian, s.MassType);
+            Assert.Equal("17:30", s.Time);
+        });
+
+        var mingguanPagi = new LectorRequest
+        {
+            SourceRowNumber = 4,
+            LectorId = 1,
+            LectorName = "Maria",
+            Mode = RequestMode.Include,
+            Priority = 1,
+            MassType = MassType.Mingguan,
+            TimePeriod = MassTimePeriod.Pagi
+        };
+        List<MassSlot> matchedMingguanPagi = slots.Where(s => mingguanPagi.MatchesSlot(s)).ToList();
+        Assert.Equal(2, matchedMingguanPagi.Count); // Sun 07:00, 09:00
+        Assert.All(matchedMingguanPagi, s =>
+        {
+            Assert.Equal(MassType.Mingguan, s.MassType);
+            Assert.Contains(s.Time, new[] { "07:00", "09:00" });
+        });
+
+        var mingguanSore = new LectorRequest
+        {
+            SourceRowNumber = 5,
+            LectorId = 1,
+            LectorName = "Maria",
+            Mode = RequestMode.Include,
+            Priority = 1,
+            MassType = MassType.Mingguan,
+            TimePeriod = MassTimePeriod.Sore
+        };
+        List<MassSlot> matchedMingguanSore = slots.Where(s => mingguanSore.MatchesSlot(s)).ToList();
+        Assert.Equal(4, matchedMingguanSore.Count); // Sat 16:30, 18:30 + Sun 16:30, 18:30
+        Assert.All(matchedMingguanSore, s =>
+        {
+            Assert.Equal(MassType.Mingguan, s.MassType);
+            Assert.Contains(s.Time, new[] { "16:30", "18:30" });
+        });
+
+        // Wildcard mass_type with pagi matches both Harian pagi (12) and Mingguan pagi (2) = 14 slots
+        var anyPagi = new LectorRequest
+        {
+            SourceRowNumber = 6,
+            LectorId = 1,
+            LectorName = "Maria",
+            Mode = RequestMode.Include,
+            Priority = 1,
+            TimePeriod = MassTimePeriod.Pagi
+        };
+        Assert.Equal(14, slots.Count(s => anyPagi.MatchesSlot(s)));
+    }
+
+    [Fact]
+    public void Validator_TimePeriod_AcceptsCaseInsensitiveWhitespaceAndMorningAlias_AndRejectsUnknownValues()
+    {
+        var validBatch = new ScheduleInputBatch
+        {
+            LectorRows = [Lector(2, "Maria", "true", "false")],
+            RequestRows =
+            [
+                Request(2, "Maria", "include", timePeriod: "  Pagi  "),
+                Request(3, "Maria", "include", timePeriod: " MORNING "),
+                Request(4, "Maria", "exclude", timePeriod: " SORE ")
+            ]
+        };
+
+        ScheduleValidationResult valid = _validator.Validate(validBatch);
+        Assert.True(valid.IsValid);
+        Assert.Equal(3, valid.Requests.Count);
+        Assert.Equal(MassTimePeriod.Pagi, valid.Requests[0].TimePeriod);
+        Assert.Equal("Pagi", valid.Requests[0].RawTimePeriod);
+        Assert.Equal(MassTimePeriod.Pagi, valid.Requests[1].TimePeriod);
+        Assert.Equal("MORNING", valid.Requests[1].RawTimePeriod);
+        Assert.Equal(MassTimePeriod.Sore, valid.Requests[2].TimePeriod);
+        Assert.Equal("SORE", valid.Requests[2].RawTimePeriod);
+
+        // Unrecognized values must fail validation instead of being silently ignored
+        var invalidBatch = new ScheduleInputBatch
+        {
+            LectorRows = [Lector(2, "Maria", "true", "false")],
+            RequestRows =
+            [
+                Request(2, "Maria", "include", timePeriod: "malam"),
+                Request(3, "Maria", "exclude", timePeriod: "evening")
+            ]
+        };
+
+        ScheduleValidationResult invalid = _validator.Validate(invalidBatch);
+        Assert.False(invalid.IsValid);
+        Assert.Equal(2, invalid.Errors.Count);
+        Assert.All(invalid.Errors, e =>
+        {
+            Assert.Equal("Requests", e.SheetName);
+            Assert.Equal("time_period", e.FieldName);
+            Assert.Contains("pagi", e.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("sore", e.Message, StringComparison.OrdinalIgnoreCase);
+        });
+    }
+
+    [Fact]
+    public void Validator_CombinedTimeAndTimePeriod_ValidatesConsistencyWithAndWithoutMassType()
+    {
+        var consistentBatch = new ScheduleInputBatch
+        {
+            LectorRows = [Lector(2, "Maria", "true", "false")],
+            RequestRows =
+            [
+                // Consistent with mass_type
+                Request(2, "Maria", "include", time: "05:30", massType: "harian", timePeriod: "pagi"),
+                Request(3, "Maria", "include", time: "17:30", massType: "harian", timePeriod: "sore"),
+                Request(4, "Maria", "include", time: "09:00", massType: "mingguan", timePeriod: "morning"),
+                Request(5, "Maria", "include", time: "18:30", massType: "mingguan", timePeriod: "sore"),
+                // Consistent with wildcard mass_type (matches at least one MassType)
+                Request(6, "Maria", "include", time: "07:00", timePeriod: "pagi"),
+                Request(7, "Maria", "include", time: "17:30", timePeriod: "sore")
+            ]
+        };
+
+        ScheduleValidationResult consistent = _validator.Validate(consistentBatch);
+        Assert.True(consistent.IsValid);
+        Assert.Equal(6, consistent.Requests.Count);
+
+        // Conflicting combinations must produce clear validation errors
+        var conflictingBatch = new ScheduleInputBatch
+        {
+            LectorRows = [Lector(2, "Maria", "true", "false")],
+            RequestRows =
+            [
+                // 17:30 is sore, not pagi
+                Request(2, "Maria", "include", time: "17:30", massType: "harian", timePeriod: "pagi"),
+                // 07:00 is mingguan pagi, not harian pagi
+                Request(3, "Maria", "include", time: "07:00", massType: "harian", timePeriod: "pagi"),
+                // 17:30 is harian sore, not mingguan sore
+                Request(4, "Maria", "include", time: "17:30", massType: "mingguan", timePeriod: "sore"),
+                // 18:30 is sore for mingguan, not pagi for any MassType
+                Request(5, "Maria", "exclude", time: "18:30", timePeriod: "pagi")
+            ]
+        };
+
+        ScheduleValidationResult conflicting = _validator.Validate(conflictingBatch);
+        Assert.False(conflicting.IsValid);
+        Assert.Equal(4, conflicting.Errors.Count);
+        Assert.All(conflicting.Errors, e =>
+        {
+            Assert.Equal("Requests", e.SheetName);
+            Assert.Equal("time_period", e.FieldName);
+            Assert.Contains("Conflicting", e.Message, StringComparison.OrdinalIgnoreCase);
+        });
+    }
+
+    [Fact]
+    public void Scheduler_TimePeriodIncludeAndExcludeRequests_EnforceExclusionsAndPreferMatchingPeriod()
+    {
+        var batch = new ScheduleInputBatch
+        {
+            LectorRows =
+            [
+                Lector(2, "Maria", "true", "false"),
+                Lector(3, "Andi", "true", "false"),
+                Lector(4, "Budi", "true", "false")
+            ],
+            RequestRows =
+            [
+                // Maria cannot serve any pagi Masses (neither Daily 05:30/06:00 nor Weekly 07:00/09:00)
+                Request(2, "Maria", "exclude", timePeriod: "pagi", requestId: "REQ-EXCL-PAGI"),
+                // Maria strongly prefers Daily sore (17:30)
+                Request(3, "Maria", "include", priority: "10", massType: "harian", timePeriod: "sore", requestId: "REQ-INCL-SORE"),
+                // Andi prefers Sunday morning (mingguan + morning alias)
+                Request(4, "Andi", "include", priority: "10", dayOfWeek: "Minggu", massType: "mingguan", timePeriod: "morning", requestId: "REQ-ANDI-PAGI"),
+                // Budi prefers exact time 05:30 (backward compatibility alongside time_period requests)
+                Request(5, "Budi", "include", priority: "10", time: "05:30", massType: "harian", requestId: "REQ-BUDI-EXACT")
+            ]
+        };
+
+        var config = ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 1);
+        ScheduleGenerationResult result = _generator.Generate(batch, config);
+
+        Assert.True(result.IsValid);
+        Assert.Empty(result.Warnings);
+        Assert.Equal(4, result.ValidatedRequests.Count);
+
+        // Hard exclude on pagi: Maria must NEVER be assigned to 05:30, 06:00, 07:00, or 09:00
+        Assert.DoesNotContain(result.DailyAssignments, a =>
+            a.LectorName == "Maria" && (a.Slot.Time == "05:30" || a.Slot.Time == "06:00"));
+        Assert.DoesNotContain(result.WeeklyAssignments, a =>
+            (a.Lector1Name == "Maria" || a.Lector2Name == "Maria") && (a.Slot.Time == "07:00" || a.Slot.Time == "09:00"));
+
+        // Maria's high-priority harian sore include should assign her to 17:30 slots
+        Assert.Contains(result.DailyAssignments, a => a.LectorName == "Maria" && a.Slot.Time == "17:30");
+
+        // Andi's mingguan morning alias include should assign him to Sunday 07:00 or 09:00
+        Assert.Contains(result.WeeklyAssignments, a =>
+            (a.Lector1Name == "Andi" || a.Lector2Name == "Andi") &&
+            a.Slot.DayOfWeek == DayOfWeek.Sunday &&
+            (a.Slot.Time == "07:00" || a.Slot.Time == "09:00"));
+
+        // Budi's exact-time 05:30 include continues to work
+        Assert.Contains(result.DailyAssignments, a => a.LectorName == "Budi" && a.Slot.Time == "05:30");
     }
 }
