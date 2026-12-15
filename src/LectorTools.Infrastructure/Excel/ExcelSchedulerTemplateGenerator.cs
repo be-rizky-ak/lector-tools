@@ -17,6 +17,8 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
     public const string LectorNamesDefinedName = "LectorNames";
     public const int ValidationLastRow = 1000;
     public const string LectorNamesFormula = "OFFSET(Lectors!$A$2,0,0,MAX(1,COUNTA(Lectors!$A$2:$A$1000)),1)";
+    public static readonly DateTime MinValidSpecificDate = new(2000, 1, 1);
+    public static readonly DateTime MaxValidSpecificDate = new(2100, 12, 31);
 
     private static readonly XLColor RequiredHeaderBackground = XLColor.FromHtml("#DBEAFE");
     private static readonly XLColor RequiredHeaderForeground = XLColor.FromHtml("#1E3A8A");
@@ -46,7 +48,10 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
         double MinWidth,
         string? DropdownListFormula = null,
         string? DropdownErrorTitle = null,
-        string? DropdownErrorMessage = null);
+        string? DropdownErrorMessage = null,
+        bool IsDateValidated = false,
+        string? DateErrorTitle = null,
+        string? DateErrorMessage = null);
 
     private static readonly ColumnSpec[] LectorColumns =
     [
@@ -215,7 +220,33 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
             14.0,
             DropdownListFormula: "\"pagi,sore\"",
             DropdownErrorTitle: "Invalid Time Period",
-            DropdownErrorMessage: "Please select 'pagi' or 'sore' (or leave blank).")
+            DropdownErrorMessage: "Please select 'pagi' or 'sore' (or leave blank)."),
+        new(
+            RequestsSheetName,
+            "weekly_day",
+            false,
+            "weekly_day (Optional)",
+            "Optional Weekly Mass day preference: select 'Sabtu' or 'Minggu' from the dropdown. Only for Weekly Mass ('mingguan'); leave blank for no preference.",
+            "Dropdown: Sabtu or Minggu (case-insensitive), or blank (both Saturday and Sunday eligible).",
+            "Applies only to Weekly Mass ('mingguan'). Cannot be used when mass_type = 'harian'.",
+            "Minggu",
+            14.0,
+            DropdownListFormula: "\"Sabtu,Minggu\"",
+            DropdownErrorTitle: "Invalid Weekly Day",
+            DropdownErrorMessage: "Please select 'Sabtu' or 'Minggu', or leave blank."),
+        new(
+            RequestsSheetName,
+            "specific_date",
+            false,
+            "specific_date (Optional)",
+            "Optional exact calendar date in YYYY-MM-DD format (Excel date-picker compatible). Applies to both Daily and Weekly Masses; leave blank for no exact-date restriction.",
+            "Valid calendar date formatted YYYY-MM-DD (2000-01-01 to 2100-12-31), or blank (wildcard).",
+            "Matches only Mass slots on this exact date. If combined with date_start/date_end, must fall within that range.",
+            "2026-06-14",
+            15.0,
+            IsDateValidated: true,
+            DateErrorTitle: "Invalid Specific Date",
+            DateErrorMessage: "Please enter a valid date in YYYY-MM-DD format (between 2000-01-01 and 2100-12-31), or leave blank.")
     ];
 
     public async Task GenerateTemplateAsync(
@@ -288,6 +319,9 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
         ws.Column(10).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
         ws.Column(11).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
         ws.Column(12).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+        ws.Column(13).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+        ws.Column(14).Style.DateFormat.Format = "yyyy-MM-dd";
+        ws.Column(14).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
 
         WriteTemplateHeaders(ws, RequestColumns);
 
@@ -349,6 +383,14 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
                 validation.ErrorTitle = spec.DropdownErrorTitle ?? "Invalid Selection";
                 validation.ErrorMessage = spec.DropdownErrorMessage ?? "Please select a value from the dropdown list.";
             }
+            else if (spec.IsDateValidated)
+            {
+                validation.Date.Between(MinValidSpecificDate, MaxValidSpecificDate);
+                validation.ShowErrorMessage = true;
+                validation.ErrorStyle = XLErrorStyle.Warning;
+                validation.ErrorTitle = spec.DateErrorTitle ?? "Invalid Date";
+                validation.ErrorMessage = spec.DateErrorMessage ?? "Please enter a valid date (YYYY-MM-DD).";
+            }
             else
             {
                 validation.AllowedValues = XLAllowedValues.AnyValue;
@@ -361,7 +403,7 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
 
     private static void BuildExamplesSheet(IXLWorksheet ws)
     {
-        IXLRange banner = ws.Range(1, 1, 1, 12);
+        IXLRange banner = ws.Range(1, 1, 1, 14);
         banner.Merge();
         ws.Cell(1, 1).Value = "Lector Tools — Automated Duty Scheduler Examples (Reference Only)";
         banner.Style.Fill.BackgroundColor = SectionBannerBackground;
@@ -371,7 +413,7 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
         banner.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
         ws.Row(1).Height = 30;
 
-        ws.Range(2, 1, 2, 12).Merge();
+        ws.Range(2, 1, 2, 14).Merge();
         ws.Cell(2, 1).Value = "Copy or adapt these patterns into the clean 'Lectors' and 'Requests' sheets. This 'Examples' sheet is ignored during import.";
         ws.Cell(2, 1).Style.Font.Italic = true;
         ws.Row(2).Height = 20;
@@ -421,7 +463,8 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
         [
             "request_id", "lector_name", "request_mode", "priority",
             "week_start", "week_end", "date_start", "date_end",
-            "day_of_week", "time", "mass_type", "time_period"
+            "day_of_week", "time", "mass_type", "time_period",
+            "weekly_day", "specific_date"
         ];
         for (int c = 0; c < reqHeaders.Length; c++)
         {
@@ -435,11 +478,12 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
         row++;
         object?[][] sampleRequests =
         [
-            ["REQ-01", "Maria", "include", 3, null, null, null, null, "Minggu", null, "mingguan", "pagi"],
-            ["REQ-02", "Maria", "exclude", 1, null, null, "2026-06-15", "2026-06-19", null, null, null, null],
-            ["REQ-03", "Andi", "include", 2, 1, 2, null, null, "Sabtu", "16:30", "mingguan", null],
-            ["REQ-04", "Budi", "exclude", 1, null, null, null, null, null, null, "harian", "pagi"],
-            ["REQ-05", "Siti", "include", 2, null, null, null, null, "Rabu", null, "harian", "sore"]
+            ["REQ-01", "Maria", "include", 3, null, null, null, null, null, null, "mingguan", "pagi", "Minggu", null],
+            ["REQ-02", "Maria", "exclude", 1, null, null, "2026-06-15", "2026-06-19", null, null, null, null, null, null],
+            ["REQ-03", "Andi", "include", 2, 1, 2, null, null, null, "16:30", "mingguan", null, "Sabtu", null],
+            ["REQ-04", "Budi", "exclude", 1, null, null, null, null, null, null, "harian", "pagi", null, null],
+            ["REQ-05", "Siti", "include", 2, null, null, null, null, null, null, "harian", "sore", null, "2026-06-10"],
+            ["REQ-06", "Andi", "exclude", 1, null, null, null, null, null, null, "mingguan", null, "Minggu", "2026-06-14"]
         ];
 
         foreach (object?[] req in sampleRequests)
@@ -461,9 +505,9 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
 
         ApplyReadableColumnWidths(
             ws,
-            columnCount: 12,
+            columnCount: 14,
             lastRow: row - 1,
-            minWidths: [14.0, 20.0, 16.0, 14.0, 12.0, 12.0, 14.0, 14.0, 14.0, 11.0, 14.0, 14.0],
+            minWidths: [14.0, 20.0, 16.0, 14.0, 12.0, 12.0, 14.0, 14.0, 14.0, 11.0, 14.0, 14.0, 14.0, 15.0],
             maxWidth: 48.0);
     }
 
@@ -487,7 +531,7 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
         string[] steps =
         [
             "1. Fill the 'Lectors' sheet (one row per lector) with name, attended_monthly_meeting, and excused_monthly_meeting. Every name added to 'Lectors.name' automatically appears in the 'Requests.lector_name' dropdown.",
-            "2. Optionally add preference ('include') or unavailability ('exclude') rows to the 'Requests' sheet using the dropdowns for lector_name, request_mode, mass_type, and time_period. You can leave 'time' empty and select 'time_period' ('pagi' or 'sore') instead.",
+            "2. Optionally add preference ('include') or unavailability ('exclude') rows to the 'Requests' sheet using the dropdowns for lector_name, request_mode, mass_type, time_period, and weekly_day, or pick an exact date in specific_date (YYYY-MM-DD). Blank optional fields mean no preference (wildcard).",
             "3. Keep Row 1 headers intact on 'Lectors' and 'Requests'. You do not need to delete the 'Examples' or 'Instructions' tabs before importing.",
             "4. Save the .xlsx file, open Schedule Generator in Lector Tools, click 'Import Input Workbook (.xlsx)', choose the scheduling cycle, and click 'Generate Schedule'.",
             "5. Preview the Daily Schedule, Weekly Schedule, Duty Summary, Requests, and Validation/Warnings tabs, then click 'Export Schedule (.xlsx)'."
@@ -568,7 +612,9 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
             "• Attendance Eligibility: Attended (true, false) => min 1 Daily + min 1 Weekly (no cap). Excused (false, true) => max 1 Daily, 0 Weekly. Unexcused (false, false) => 0 duties. Both true => rejected as a validation error.",
             "• Weekly Mass Slot Structure: Daily Mass ('harian', 1 lector/slot) = Mon-Fri 05:30, 06:00, 17:30 + Sat 05:30, 06:00 (17 slots/week). Weekly Mass ('mingguan', 2 distinct lectors/slot) = Sat 16:30, 18:30 + Sun 07:00, 09:00, 16:30, 18:30 (6 slots = 12 assignments/week).",
             "• Week Indexing: Deterministic 1-based week index from cycle start date: week = ((date.DayNumber - cycleStartDate.DayNumber) / 7) + 1.",
-            "• Conjunction Matching: A request matches a Mass slot only when EVERY populated filter column matches; blank filter columns act as wildcards.",
+            "• Conjunction Matching: A request matches a Mass slot only when EVERY populated filter column matches; blank filter columns mean no preference (wildcard).",
+            "• Weekly Day Preference ('weekly_day'): Optional dropdown ('Sabtu' / 'Minggu') applicable ONLY to Weekly Mass ('mingguan'). Leave blank if both Saturday and Sunday are eligible. Using 'weekly_day' with mass_type = 'harian' causes a validation error.",
+            "• Exact Date ('specific_date'): Optional YYYY-MM-DD date cell targeting one exact calendar date; applies to both Daily ('harian') and Weekly ('mingguan') Masses. If combined with date_start/date_end, specific_date must fall within that range.",
             "• Time Periods ('pagi' / 'sore'): Leave 'time' blank and set 'time_period' to match all Masses in that period — Daily ('harian'): pagi = 05:30, 06:00 | sore = 17:30; Weekly ('mingguan'): pagi = 07:00, 09:00 | sore = 16:30, 18:30. 'morning' is also accepted as an alias for 'pagi'. If both 'time' and 'time_period' are filled, they must be consistent.",
             "• Hard Exclusions vs. Weighted Inclusions: 'exclude' requests are never violated (even if an 'include' also matches). Matching 'include' priorities are summed per (lector, slot)."
         ];
