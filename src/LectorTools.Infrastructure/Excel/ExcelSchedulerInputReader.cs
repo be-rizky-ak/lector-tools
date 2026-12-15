@@ -206,6 +206,7 @@ public sealed class ExcelSchedulerInputReader : ISchedulerInputReader
             string? dateEnd = GetCellString(xlRow, colMap, "date_end", CellValueKind.Date);
             string? dayOfWeek = GetCellString(xlRow, colMap, "day_of_week", CellValueKind.Standard);
             string? time = GetCellString(xlRow, colMap, "time", CellValueKind.Time);
+            string? timePeriod = GetCellString(xlRow, colMap, "time_period", CellValueKind.Standard);
             string? massType = GetCellString(xlRow, colMap, "mass_type", CellValueKind.Standard);
 
             if (string.IsNullOrWhiteSpace(requestId) &&
@@ -218,6 +219,7 @@ public sealed class ExcelSchedulerInputReader : ISchedulerInputReader
                 string.IsNullOrWhiteSpace(dateEnd) &&
                 string.IsNullOrWhiteSpace(dayOfWeek) &&
                 string.IsNullOrWhiteSpace(time) &&
+                string.IsNullOrWhiteSpace(timePeriod) &&
                 string.IsNullOrWhiteSpace(massType))
             {
                 continue;
@@ -236,6 +238,7 @@ public sealed class ExcelSchedulerInputReader : ISchedulerInputReader
                 DateEnd = dateEnd,
                 DayOfWeek = dayOfWeek,
                 Time = time,
+                TimePeriod = timePeriod,
                 MassType = massType
             });
         }

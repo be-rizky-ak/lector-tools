@@ -14,6 +14,9 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
     public const string RequestsSheetName = "Requests";
     public const string ExamplesSheetName = "Examples";
     public const string InstructionsSheetName = "Instructions";
+    public const string LectorNamesDefinedName = "LectorNames";
+    public const int ValidationLastRow = 1000;
+    public const string LectorNamesFormula = "OFFSET(Lectors!$A$2,0,0,MAX(1,COUNTA(Lectors!$A$2:$A$1000)),1)";
 
     private static readonly XLColor RequiredHeaderBackground = XLColor.FromHtml("#DBEAFE");
     private static readonly XLColor RequiredHeaderForeground = XLColor.FromHtml("#1E3A8A");
@@ -40,7 +43,10 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
         string AcceptedValues,
         string RuleDescription,
         string ExampleValue,
-        double MinWidth);
+        double MinWidth,
+        string? DropdownListFormula = null,
+        string? DropdownErrorTitle = null,
+        string? DropdownErrorMessage = null);
 
     private static readonly ColumnSpec[] LectorColumns =
     [
@@ -93,21 +99,27 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
             "lector_name",
             true,
             "lector_name (Required)",
-            "Must match a lector name in the 'Lectors' sheet (case-insensitive, trimmed).",
-            "Exact lector name from Lectors.name.",
-            "Resolved to lector_id during import; unknown names cause a validation error.",
+            "Select a lector from the dropdown (automatically populated from 'Lectors.name'). Case-insensitive & trimmed on import.",
+            "Dropdown linked dynamically to Lectors.name (supports up to row 1000).",
+            "Resolved to system-generated lector_id during import; unknown names cause a validation error.",
             "Maria",
-            20.0),
+            20.0,
+            DropdownListFormula: $"={LectorNamesDefinedName}",
+            DropdownErrorTitle: "Lector Name Not in List",
+            DropdownErrorMessage: "Please select a lector from the 'Lectors' sheet dropdown, or add the lector to 'Lectors.name' first."),
         new(
             RequestsSheetName,
             "request_mode",
             true,
             "request_mode (Required)",
-            "Enter 'include' (preference) or 'exclude' (hard unavailability).",
-            "include or exclude (case-insensitive).",
+            "Select 'include' (preference) or 'exclude' (hard unavailability) from the dropdown.",
+            "Dropdown: include or exclude (case-insensitive).",
             "'exclude' is a hard constraint (never violated). 'include' adds weighted preference priority.",
             "include",
-            16.0),
+            16.0,
+            DropdownListFormula: "\"include,exclude\"",
+            DropdownErrorTitle: "Invalid Request Mode",
+            DropdownErrorMessage: "Please select 'include' or 'exclude'."),
         new(
             RequestsSheetName,
             "priority",
@@ -173,9 +185,9 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
             "time",
             false,
             "time (Optional)",
-            "Optional 24-hour Mass start time in HH:mm format (e.g., 05:30, 07:00, 18:30).",
-            "HH:mm 24-hour time or blank (wildcard).",
-            "Matches slots starting at the exact normalized HH:mm time.",
+            "Optional exact 24-hour Mass start time in HH:mm format (e.g., 05:30, 07:00, 18:30). Leave blank if using 'time_period' instead.",
+            "HH:mm 24-hour time or blank (wildcard). Can be left empty when 'time_period' is set.",
+            "Matches slots starting at the exact normalized HH:mm time. Must be consistent if combined with 'time_period'.",
             "07:00",
             12.0),
         new(
@@ -183,11 +195,27 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
             "mass_type",
             false,
             "mass_type (Optional)",
-            "Optional Mass type filter: 'harian' (Daily Mass) or 'mingguan' (Weekly Mass).",
-            "harian or mingguan (case-insensitive), or blank (wildcard).",
+            "Optional Mass type filter: select 'harian' (Daily Mass) or 'mingguan' (Weekly Mass) from the dropdown.",
+            "Dropdown: harian or mingguan (case-insensitive), or blank (wildcard).",
             "Restricts the request to Daily Mass ('harian') or Weekly Mass ('mingguan') slots.",
             "mingguan",
-            14.0)
+            14.0,
+            DropdownListFormula: "\"harian,mingguan\"",
+            DropdownErrorTitle: "Invalid Mass Type",
+            DropdownErrorMessage: "Please select 'harian' or 'mingguan', or leave blank."),
+        new(
+            RequestsSheetName,
+            "time_period",
+            false,
+            "time_period (Optional)",
+            "Optional period filter: select 'pagi' or 'sore' (also accepts 'morning' as alias for 'pagi'). Leave 'time' blank to match all Masses in this period.",
+            "Dropdown: pagi or sore (also accepts 'morning' for 'pagi'), or blank (wildcard).",
+            "Daily (harian): pagi = 05:30, 06:00; sore = 17:30. Weekly (mingguan): pagi = 07:00, 09:00; sore = 16:30, 18:30.",
+            "pagi",
+            14.0,
+            DropdownListFormula: "\"pagi,sore\"",
+            DropdownErrorTitle: "Invalid Time Period",
+            DropdownErrorMessage: "Please select 'pagi' or 'sore' (or leave blank).")
     ];
 
     public async Task GenerateTemplateAsync(
@@ -211,6 +239,10 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
 
             BuildLectorsSheet(workbook.Worksheets.Add(LectorsSheetName));
             cancellationToken.ThrowIfCancellationRequested();
+
+            // Register dynamic workbook-scoped named range pointing to Lectors.name (A2:A1000)
+            // so newly added lectors automatically appear in the Requests.lector_name dropdown.
+            workbook.DefinedNames.Add(LectorNamesDefinedName, LectorNamesFormula);
 
             BuildRequestsSheet(workbook.Worksheets.Add(RequestsSheetName));
             cancellationToken.ThrowIfCancellationRequested();
@@ -254,6 +286,8 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
         ws.Column(8).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
         ws.Column(10).Style.DateFormat.Format = "HH:mm";
         ws.Column(10).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+        ws.Column(11).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+        ws.Column(12).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
 
         WriteTemplateHeaders(ws, RequestColumns);
 
@@ -301,12 +335,25 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
                 cell.Style.Border.BottomBorderColor = OptionalHeaderBorder;
             }
 
-            IXLDataValidation prompt = ws.Range(2, col, 500, col).CreateDataValidation();
-            prompt.AllowedValues = XLAllowedValues.AnyValue;
-            prompt.ShowInputMessage = true;
-            prompt.ShowErrorMessage = false;
-            prompt.InputTitle = spec.PromptTitle;
-            prompt.InputMessage = spec.PromptMessage;
+            IXLDataValidation validation = ws.Range(2, col, ValidationLastRow, col).CreateDataValidation();
+            validation.IgnoreBlanks = true;
+            validation.ShowInputMessage = true;
+            validation.InputTitle = spec.PromptTitle;
+            validation.InputMessage = spec.PromptMessage;
+
+            if (!string.IsNullOrWhiteSpace(spec.DropdownListFormula))
+            {
+                validation.List(spec.DropdownListFormula, inCellDropdown: true);
+                validation.ShowErrorMessage = true;
+                validation.ErrorStyle = XLErrorStyle.Warning;
+                validation.ErrorTitle = spec.DropdownErrorTitle ?? "Invalid Selection";
+                validation.ErrorMessage = spec.DropdownErrorMessage ?? "Please select a value from the dropdown list.";
+            }
+            else
+            {
+                validation.AllowedValues = XLAllowedValues.AnyValue;
+                validation.ShowErrorMessage = false;
+            }
         }
 
         ws.Row(1).Height = 26;
@@ -314,7 +361,7 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
 
     private static void BuildExamplesSheet(IXLWorksheet ws)
     {
-        IXLRange banner = ws.Range(1, 1, 1, 11);
+        IXLRange banner = ws.Range(1, 1, 1, 12);
         banner.Merge();
         ws.Cell(1, 1).Value = "Lector Tools — Automated Duty Scheduler Examples (Reference Only)";
         banner.Style.Fill.BackgroundColor = SectionBannerBackground;
@@ -324,7 +371,7 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
         banner.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
         ws.Row(1).Height = 30;
 
-        ws.Range(2, 1, 2, 11).Merge();
+        ws.Range(2, 1, 2, 12).Merge();
         ws.Cell(2, 1).Value = "Copy or adapt these patterns into the clean 'Lectors' and 'Requests' sheets. This 'Examples' sheet is ignored during import.";
         ws.Cell(2, 1).Style.Font.Italic = true;
         ws.Row(2).Height = 20;
@@ -374,7 +421,7 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
         [
             "request_id", "lector_name", "request_mode", "priority",
             "week_start", "week_end", "date_start", "date_end",
-            "day_of_week", "time", "mass_type"
+            "day_of_week", "time", "mass_type", "time_period"
         ];
         for (int c = 0; c < reqHeaders.Length; c++)
         {
@@ -388,11 +435,11 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
         row++;
         object?[][] sampleRequests =
         [
-            ["REQ-01", "Maria", "include", 3, null, null, null, null, "Minggu", "07:00", "mingguan"],
-            ["REQ-02", "Maria", "exclude", 1, null, null, "2026-06-15", "2026-06-19", null, null, null],
-            ["REQ-03", "Andi", "include", 2, 1, 2, null, null, "Sabtu", "16:30", "mingguan"],
-            ["REQ-04", "Budi", "exclude", 1, null, null, null, null, null, "05:30", "harian"],
-            ["REQ-05", "Siti", "include", 2, null, null, null, null, "Rabu", "17:30", "harian"]
+            ["REQ-01", "Maria", "include", 3, null, null, null, null, "Minggu", null, "mingguan", "pagi"],
+            ["REQ-02", "Maria", "exclude", 1, null, null, "2026-06-15", "2026-06-19", null, null, null, null],
+            ["REQ-03", "Andi", "include", 2, 1, 2, null, null, "Sabtu", "16:30", "mingguan", null],
+            ["REQ-04", "Budi", "exclude", 1, null, null, null, null, null, null, "harian", "pagi"],
+            ["REQ-05", "Siti", "include", 2, null, null, null, null, "Rabu", null, "harian", "sore"]
         ];
 
         foreach (object?[] req in sampleRequests)
@@ -414,9 +461,9 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
 
         ApplyReadableColumnWidths(
             ws,
-            columnCount: 11,
+            columnCount: 12,
             lastRow: row - 1,
-            minWidths: [14.0, 20.0, 16.0, 14.0, 12.0, 12.0, 14.0, 14.0, 14.0, 11.0, 14.0],
+            minWidths: [14.0, 20.0, 16.0, 14.0, 12.0, 12.0, 14.0, 14.0, 14.0, 11.0, 14.0, 14.0],
             maxWidth: 48.0);
     }
 
@@ -439,11 +486,11 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
 
         string[] steps =
         [
-            "1. Fill the 'Lectors' sheet (one row per lector) with name, attended_monthly_meeting, and excused_monthly_meeting.",
-            "2. Optionally add preference ('include') or unavailability ('exclude') rows to the 'Requests' sheet. Leave 'Requests' empty if there are no special requests.",
+            "1. Fill the 'Lectors' sheet (one row per lector) with name, attended_monthly_meeting, and excused_monthly_meeting. Every name added to 'Lectors.name' automatically appears in the 'Requests.lector_name' dropdown.",
+            "2. Optionally add preference ('include') or unavailability ('exclude') rows to the 'Requests' sheet using the dropdowns for lector_name, request_mode, mass_type, and time_period. You can leave 'time' empty and select 'time_period' ('pagi' or 'sore') instead.",
             "3. Keep Row 1 headers intact on 'Lectors' and 'Requests'. You do not need to delete the 'Examples' or 'Instructions' tabs before importing.",
             "4. Save the .xlsx file, open Schedule Generator in Lector Tools, click 'Import Input Workbook (.xlsx)', choose the scheduling cycle, and click 'Generate Schedule'.",
-            "5. Preview the Daily Schedule, Weekly Schedule, Duty Summary, and Validation/Warnings tabs, then click 'Export Schedule (.xlsx)'."
+            "5. Preview the Daily Schedule, Weekly Schedule, Duty Summary, Requests, and Validation/Warnings tabs, then click 'Export Schedule (.xlsx)'."
         ];
 
         int row = 4;
@@ -522,6 +569,7 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
             "• Weekly Mass Slot Structure: Daily Mass ('harian', 1 lector/slot) = Mon-Fri 05:30, 06:00, 17:30 + Sat 05:30, 06:00 (17 slots/week). Weekly Mass ('mingguan', 2 distinct lectors/slot) = Sat 16:30, 18:30 + Sun 07:00, 09:00, 16:30, 18:30 (6 slots = 12 assignments/week).",
             "• Week Indexing: Deterministic 1-based week index from cycle start date: week = ((date.DayNumber - cycleStartDate.DayNumber) / 7) + 1.",
             "• Conjunction Matching: A request matches a Mass slot only when EVERY populated filter column matches; blank filter columns act as wildcards.",
+            "• Time Periods ('pagi' / 'sore'): Leave 'time' blank and set 'time_period' to match all Masses in that period — Daily ('harian'): pagi = 05:30, 06:00 | sore = 17:30; Weekly ('mingguan'): pagi = 07:00, 09:00 | sore = 16:30, 18:30. 'morning' is also accepted as an alias for 'pagi'. If both 'time' and 'time_period' are filled, they must be consistent.",
             "• Hard Exclusions vs. Weighted Inclusions: 'exclude' requests are never violated (even if an 'include' also matches). Matching 'include' priorities are summed per (lector, slot)."
         ];
 
