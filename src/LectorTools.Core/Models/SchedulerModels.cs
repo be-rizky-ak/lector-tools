@@ -1,3 +1,5 @@
+using LectorTools.Core.Schedulers;
+
 namespace LectorTools.Core.Models;
 
 /// <summary>
@@ -7,6 +9,15 @@ public enum MassType
 {
     Harian = 0,
     Mingguan = 1
+}
+
+/// <summary>
+/// High-level Mass time period filter ('pagi' or 'sore') for scheduling requests.
+/// </summary>
+public enum MassTimePeriod
+{
+    Pagi = 0,
+    Sore = 1
 }
 
 /// <summary>
@@ -118,6 +129,7 @@ public sealed class RawRequestInputRow
     public string? DateEnd { get; init; }
     public string? DayOfWeek { get; init; }
     public string? Time { get; init; }
+    public string? TimePeriod { get; init; }
     public string? MassType { get; init; }
 }
 
@@ -184,13 +196,15 @@ public sealed class LectorRequest
     public DateOnly? DateEnd { get; init; }
     public DayOfWeek? DayOfWeek { get; init; }
     public string? Time { get; init; }
+    public MassTimePeriod? TimePeriod { get; init; }
+    public string? RawTimePeriod { get; init; }
     public MassType? MassType { get; init; }
 
     /// <summary>
     /// Returns true if and only if every non-null filter column matches the given Mass slot.
     /// Null filter columns act as wildcards.
     /// </summary>
-    public bool MatchesSlot(MassSlot slot)
+    public bool MatchesSlot(MassSlot slot, MassTimePeriodMapping? periodMapping = null)
     {
         ArgumentNullException.ThrowIfNull(slot);
 
@@ -222,6 +236,15 @@ public sealed class LectorRequest
         if (Time is not null && !string.Equals(slot.Time, Time, StringComparison.Ordinal))
         {
             return false;
+        }
+
+        if (TimePeriod.HasValue)
+        {
+            MassTimePeriodMapping mapping = periodMapping ?? MassTimePeriodMapping.Default;
+            if (!mapping.Matches(slot.MassType, TimePeriod.Value, slot.Time))
+            {
+                return false;
+            }
         }
 
         if (MassType.HasValue && slot.MassType != MassType.Value)
@@ -379,6 +402,7 @@ public sealed class ScheduleGenerationResult
     public IReadOnlyList<DailyScheduleAssignment> DailyAssignments { get; init; } = [];
     public IReadOnlyList<WeeklyScheduleAssignment> WeeklyAssignments { get; init; } = [];
     public IReadOnlyList<LectorDutySummary> LectorSummaries { get; init; } = [];
+    public IReadOnlyList<LectorRequest> ValidatedRequests { get; init; } = [];
     public int TotalLectors { get; init; }
     public int AttendedLectorCount { get; init; }
     public int ExcusedLectorCount { get; init; }

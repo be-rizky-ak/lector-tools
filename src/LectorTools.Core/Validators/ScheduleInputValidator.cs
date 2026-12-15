@@ -1,6 +1,7 @@
 using System.Globalization;
 using LectorTools.Core.Interfaces;
 using LectorTools.Core.Models;
+using LectorTools.Core.Schedulers;
 
 namespace LectorTools.Core.Validators;
 
@@ -12,6 +13,13 @@ public sealed class ScheduleInputValidator : ISchedulerInputValidator
 {
     public const string LectorsSheetName = "Lectors";
     public const string RequestsSheetName = "Requests";
+
+    private readonly MassTimePeriodMapping _periodMapping;
+
+    public ScheduleInputValidator(MassTimePeriodMapping? periodMapping = null)
+    {
+        _periodMapping = periodMapping ?? MassTimePeriodMapping.Default;
+    }
 
     private static readonly HashSet<string> TrueTokens = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -483,6 +491,7 @@ public sealed class ScheduleInputValidator : ISchedulerInputValidator
 
             // 8. mass_type (optional: harian | mingguan)
             MassType? massType = null;
+            bool massTypeValid = true;
             if (!string.IsNullOrWhiteSpace(raw.MassType))
             {
                 if (!TryParseMassType(raw.MassType, out MassType parsedMassType))
@@ -493,10 +502,51 @@ public sealed class ScheduleInputValidator : ISchedulerInputValidator
                         "mass_type",
                         $"Invalid 'mass_type' value '{raw.MassType}'. Expected 'harian' or 'mingguan'."));
                     rowValid = false;
+                    massTypeValid = false;
                 }
                 else
                 {
                     massType = parsedMassType;
+                }
+            }
+
+            // 9. time_period (optional: pagi / morning | sore)
+            MassTimePeriod? timePeriod = null;
+            string? rawTimePeriod = null;
+            if (!string.IsNullOrWhiteSpace(raw.TimePeriod))
+            {
+                rawTimePeriod = raw.TimePeriod.Trim();
+                if (!TryParseTimePeriod(rawTimePeriod, out MassTimePeriod parsedPeriod))
+                {
+                    errors.Add(new ScheduleValidationError(
+                        RequestsSheetName,
+                        rowNum,
+                        "time_period",
+                        $"Invalid 'time_period' value '{rawTimePeriod}'. Expected 'pagi' (or 'morning') or 'sore', or leave blank."));
+                    rowValid = false;
+                }
+                else
+                {
+                    timePeriod = parsedPeriod;
+                }
+            }
+
+            // 10. Consistency check when both exact 'time' and 'time_period' are specified
+            if (normalizedTime is not null && timePeriod.HasValue && massTypeValid)
+            {
+                if (!_periodMapping.IsTimeConsistentWithPeriod(normalizedTime, timePeriod.Value, massType))
+                {
+                    string periodToken = MassTimePeriodMapping.ToCanonicalToken(timePeriod.Value);
+                    string message = massType.HasValue
+                        ? $"Conflicting 'time' ('{normalizedTime}') and 'time_period' ('{periodToken}') for mass_type '{massType.Value.ToString().ToLowerInvariant()}'. Expected one of: {string.Join(", ", _periodMapping.GetTimes(massType.Value, timePeriod.Value))}."
+                        : $"Conflicting 'time' ('{normalizedTime}') and 'time_period' ('{periodToken}'). Valid times for '{periodToken}' are {_periodMapping.FormatEffectiveTimes(timePeriod.Value, null)}.";
+
+                    errors.Add(new ScheduleValidationError(
+                        RequestsSheetName,
+                        rowNum,
+                        "time_period",
+                        message));
+                    rowValid = false;
                 }
             }
 
@@ -516,6 +566,8 @@ public sealed class ScheduleInputValidator : ISchedulerInputValidator
                     DateEnd = dateEnd,
                     DayOfWeek = dayOfWeek,
                     Time = normalizedTime,
+                    TimePeriod = timePeriod,
+                    RawTimePeriod = rawTimePeriod,
                     MassType = massType
                 });
             }
@@ -615,6 +667,31 @@ public sealed class ScheduleInputValidator : ISchedulerInputValidator
         if (trimmed.Equals("mingguan", StringComparison.OrdinalIgnoreCase))
         {
             massType = MassType.Mingguan;
+            return true;
+        }
+
+        return false;
+    }
+
+    public static bool TryParseTimePeriod(string? raw, out MassTimePeriod timePeriod)
+    {
+        timePeriod = MassTimePeriod.Pagi;
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return false;
+        }
+
+        string trimmed = raw.Trim();
+        if (trimmed.Equals("pagi", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.Equals("morning", StringComparison.OrdinalIgnoreCase))
+        {
+            timePeriod = MassTimePeriod.Pagi;
+            return true;
+        }
+
+        if (trimmed.Equals("sore", StringComparison.OrdinalIgnoreCase))
+        {
+            timePeriod = MassTimePeriod.Sore;
             return true;
         }
 

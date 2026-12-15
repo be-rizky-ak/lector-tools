@@ -15,12 +15,15 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
 {
     private readonly ISchedulerInputValidator _validator;
     private readonly ILiturgicalReadingService? _liturgicalReadingService;
+    private readonly MassTimePeriodMapping _periodMapping;
 
     public DutyScheduleGenerator(
         ISchedulerInputValidator? validator = null,
-        ILiturgicalReadingService? liturgicalReadingService = null)
+        ILiturgicalReadingService? liturgicalReadingService = null,
+        MassTimePeriodMapping? periodMapping = null)
     {
-        _validator = validator ?? new ScheduleInputValidator();
+        _periodMapping = periodMapping ?? MassTimePeriodMapping.Default;
+        _validator = validator ?? new ScheduleInputValidator(_periodMapping);
         _liturgicalReadingService = liturgicalReadingService;
     }
 
@@ -84,7 +87,7 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
 
                 foreach (LectorRequest req in lectorRequests)
                 {
-                    if (!req.MatchesSlot(slot))
+                    if (!req.MatchesSlot(slot, _periodMapping))
                     {
                         continue;
                     }
@@ -487,6 +490,7 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
             DailyAssignments = dailyAssignments,
             WeeklyAssignments = weeklyAssignments,
             LectorSummaries = summaries,
+            ValidatedRequests = validation.Requests,
             TotalLectors = lectors.Count,
             AttendedLectorCount = attendedLectors.Count,
             ExcusedLectorCount = excusedLectors.Count,
