@@ -1078,4 +1078,455 @@ public sealed class SchedulerTests
         };
         Assert.DoesNotContain(slots, s => weekdayMismatch.MatchesSlot(s));
     }
+
+    [Fact]
+    public void GeneralAvailability_HarianAndMingguan_PagiSoreKapanSajaCombinedAndRedundant_MatchExpectedSlots()
+    {
+        IReadOnlyList<MassSlot> slots = MassSlotGenerator.GenerateSlots(
+            ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 1));
+        List<MassSlot> daily = slots.Where(s => s.MassType == MassType.Harian).ToList();
+        List<MassSlot> weekly = slots.Where(s => s.MassType == MassType.Mingguan).ToList();
+
+        // Pagi only (Harian: 05:30, 06:00; Mingguan: 07:00, 09:00)
+        var pagiOnly = new LectorGeneralAvailability
+        {
+            HasAvailabilityData = true,
+            HarianPagi = true,
+            MingguanPagi = true
+        };
+        Assert.Equal(12, daily.Count(s => pagiOnly.IsAvailableForSlot(s))); // 6 days * 2 morning daily masses
+        Assert.DoesNotContain(daily, s => s.Time == "17:30" && pagiOnly.IsAvailableForSlot(s));
+        Assert.Equal(2, weekly.Count(s => pagiOnly.IsAvailableForSlot(s))); // Sun 07:00, 09:00
+        Assert.All(weekly.Where(s => pagiOnly.IsAvailableForSlot(s)), s => Assert.True(s.Time is "07:00" or "09:00"));
+
+        // Sore only (Harian: 17:30; Mingguan: 16:30, 18:30)
+        var soreOnly = new LectorGeneralAvailability
+        {
+            HasAvailabilityData = true,
+            HarianSore = true,
+            MingguanSore = true
+        };
+        Assert.Equal(5, daily.Count(s => soreOnly.IsAvailableForSlot(s))); // Mon-Fri 17:30
+        Assert.Equal(4, weekly.Count(s => soreOnly.IsAvailableForSlot(s))); // Sat & Sun 16:30, 18:30
+
+        // Combined Pagi + Sore == all slots
+        var combined = new LectorGeneralAvailability
+        {
+            HasAvailabilityData = true,
+            HarianPagi = true,
+            HarianSore = true,
+            MingguanPagi = true,
+            MingguanSore = true
+        };
+        Assert.Equal(daily.Count, daily.Count(s => combined.IsAvailableForSlot(s)));
+        Assert.Equal(weekly.Count, weekly.Count(s => combined.IsAvailableForSlot(s)));
+
+        // Kapan Saja + redundant individual period flags == all slots (no error)
+        var redundantKapanSaja = new LectorGeneralAvailability
+        {
+            HasAvailabilityData = true,
+            HarianPagi = true,
+            HarianKapanSaja = true,
+            MingguanSore = true,
+            MingguanKapanSaja = true
+        };
+        Assert.Equal(daily.Count, daily.Count(s => redundantKapanSaja.IsAvailableForSlot(s)));
+        Assert.Equal(weekly.Count, weekly.Count(s => redundantKapanSaja.IsAvailableForSlot(s)));
+    }
+
+    [Fact]
+    public void Validator_EmptyAvailabilitySelections_RejectsEligibleLectors_AndAllowsExcusedBlankMingguanAndUnexcusedBlankAll()
+    {
+        var batch = new ScheduleInputBatch
+        {
+            HasGeneralAvailabilityColumns = true,
+            HasSpecificRequestFlagColumn = true,
+            LectorRows =
+            [
+                // Row 2: Attended missing BOTH Harian & Mingguan -> error
+                new() { SourceRowNumber = 2, Name = "Attended Empty", AttendedMonthlyMeeting = "Ya", ExcusedMonthlyMeeting = "Tidak" },
+                // Row 3: Attended missing Mingguan only -> error
+                new() { SourceRowNumber = 3, Name = "Attended No Mingguan", AttendedMonthlyMeeting = "Ya", ExcusedMonthlyMeeting = "Tidak", HarianPagi = "Ya" },
+                // Row 4: Attended missing Harian only -> error
+                new() { SourceRowNumber = 4, Name = "Attended No Harian", AttendedMonthlyMeeting = "Ya", ExcusedMonthlyMeeting = "Tidak", MingguanSore = "Ya" },
+                // Row 5: Excused missing Harian -> error
+                new() { SourceRowNumber = 5, Name = "Excused No Harian", AttendedMonthlyMeeting = "Tidak", ExcusedMonthlyMeeting = "Ya" },
+                // Row 6: Excused with Harian only (blank Mingguan) -> VALID
+                new() { SourceRowNumber = 6, Name = "Excused Valid", AttendedMonthlyMeeting = "Tidak", ExcusedMonthlyMeeting = "Ya", HarianSore = "Ya" },
+                // Row 7: Unexcused with all blank -> VALID
+                new() { SourceRowNumber = 7, Name = "Unexcused Valid", AttendedMonthlyMeeting = "Tidak", ExcusedMonthlyMeeting = "Tidak" }
+            ]
+        };
+
+        ScheduleValidationResult result = _validator.Validate(batch);
+        Assert.False(result.IsValid);
+        Assert.Equal(4, result.Errors.Count);
+        Assert.Contains(result.Errors, e => e.SourceRowNumber == 2 && e.Message.Contains("Attended Empty"));
+        Assert.Contains(result.Errors, e => e.SourceRowNumber == 3 && e.Message.Contains("Weekly Mass"));
+        Assert.Contains(result.Errors, e => e.SourceRowNumber == 4 && e.Message.Contains("Daily Mass"));
+        Assert.Contains(result.Errors, e => e.SourceRowNumber == 5 && e.Message.Contains("Excused No Harian"));
+        Assert.DoesNotContain(result.Errors, e => e.SourceRowNumber is 6 or 7);
+    }
+
+    [Fact]
+    public void Validator_GeneralAvailability_AcceptsIndonesianAndEnglishBooleans_AndRejectsInvalidTokens()
+    {
+        var validBatch = new ScheduleInputBatch
+        {
+            HasGeneralAvailabilityColumns = true,
+            HasSpecificRequestFlagColumn = true,
+            LectorRows =
+            [
+                new()
+                {
+                    SourceRowNumber = 2,
+                    Name = "Maria",
+                    AttendedMonthlyMeeting = "Ya",
+                    ExcusedMonthlyMeeting = "Tidak",
+                    HarianPagi = "Yes",
+                    HarianSore = "No",
+                    HarianKapanSaja = "Tidak",
+                    MingguanPagi = "true",
+                    MingguanSore = "false",
+                    MingguanKapanSaja = "Ya", // Redundant with MingguanPagi = true -> still valid
+                    HasSpecificRequest = "Tidak"
+                }
+            ]
+        };
+
+        ScheduleValidationResult validResult = _validator.Validate(validBatch);
+        Assert.True(validResult.IsValid);
+        Assert.Empty(validResult.Warnings);
+        LectorProfile maria = Assert.Single(validResult.Lectors);
+        Assert.True(maria.GeneralAvailability.IsHarianPagiAvailable);
+        Assert.False(maria.GeneralAvailability.IsHarianSoreAvailable);
+        Assert.True(maria.GeneralAvailability.IsMingguanPagiAvailable);
+        Assert.True(maria.GeneralAvailability.IsMingguanSoreAvailable);
+
+        var invalidBatch = new ScheduleInputBatch
+        {
+            HasGeneralAvailabilityColumns = true,
+            LectorRows =
+            [
+                new()
+                {
+                    SourceRowNumber = 2,
+                    Name = "Andi",
+                    AttendedMonthlyMeeting = "Ya",
+                    ExcusedMonthlyMeeting = "Tidak",
+                    HarianPagi = "kadang",
+                    MingguanKapanSaja = "Ya",
+                    HasSpecificRequest = "mungkin"
+                }
+            ]
+        };
+
+        ScheduleValidationResult invalidResult = _validator.Validate(invalidBatch);
+        Assert.False(invalidResult.IsValid);
+        Assert.Contains(invalidResult.Errors, e => e.FieldName == "harian_pagi");
+        Assert.Contains(invalidResult.Errors, e => e.FieldName == "has_specific_request");
+    }
+
+    [Fact]
+    public void Scheduler_GeneralAvailability_EnforcesHardUnavailability_AndInteractsCleanlyWithSpecificIncludeAndExclude()
+    {
+        var batch = new ScheduleInputBatch
+        {
+            HasGeneralAvailabilityColumns = true,
+            HasSpecificRequestFlagColumn = true,
+            LectorRows =
+            [
+                // Maria: Harian Pagi ONLY, Mingguan Pagi ONLY, has specific request
+                new()
+                {
+                    SourceRowNumber = 2,
+                    Name = "Maria",
+                    AttendedMonthlyMeeting = "Ya",
+                    ExcusedMonthlyMeeting = "Tidak",
+                    HarianPagi = "Ya",
+                    MingguanPagi = "Ya",
+                    HasSpecificRequest = "Ya"
+                },
+                // Andi: Harian Kapan Saja, Mingguan Kapan Saja
+                new()
+                {
+                    SourceRowNumber = 3,
+                    Name = "Andi",
+                    AttendedMonthlyMeeting = "Ya",
+                    ExcusedMonthlyMeeting = "Tidak",
+                    HarianKapanSaja = "Ya",
+                    MingguanKapanSaja = "Ya",
+                    HasSpecificRequest = "Tidak"
+                },
+                // Budi: Harian Sore ONLY, Mingguan Sore ONLY
+                new()
+                {
+                    SourceRowNumber = 4,
+                    Name = "Budi",
+                    AttendedMonthlyMeeting = "Ya",
+                    ExcusedMonthlyMeeting = "Tidak",
+                    HarianSore = "Ya",
+                    MingguanSore = "Ya",
+                    HasSpecificRequest = "Tidak"
+                }
+            ],
+            RequestRows =
+            [
+                // Maria prefers Minggu 07:00 (within her Mingguan Pagi general availability)
+                new()
+                {
+                    SourceRowNumber = 2,
+                    LectorName = "Maria",
+                    RequestMode = "include",
+                    MassType = "mingguan",
+                    TimePeriod = "pagi",
+                    WeeklyDay = "Minggu",
+                    Priority = "5",
+                    Notes = "Prefer Minggu pagi"
+                },
+                // Maria also excludes 2026-06-01 (further restricts eligible slots)
+                new()
+                {
+                    SourceRowNumber = 3,
+                    LectorName = "Maria",
+                    RequestMode = "exclude",
+                    SpecificDate = "2026-06-01",
+                    Notes = "Tidak bisa Senin 1 Juni"
+                }
+            ]
+        };
+
+        ScheduleGenerationResult result = _generator.Generate(
+            batch,
+            ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 1));
+
+        Assert.True(result.IsValid);
+        Assert.Empty(result.Warnings);
+        Assert.Equal(3, result.ValidatedLectors.Count);
+
+        // Maria NEVER assigned to Harian Sore (17:30) or Mingguan Sore (16:30, 18:30) or excluded 2026-06-01
+        Assert.DoesNotContain(result.DailyAssignments, a => a.LectorName == "Maria" && a.Slot.Time == "17:30");
+        Assert.DoesNotContain(result.DailyAssignments, a => a.LectorName == "Maria" && a.Slot.Date == new DateOnly(2026, 6, 1));
+        Assert.DoesNotContain(result.WeeklyAssignments, a =>
+            (a.Lector1Name == "Maria" || a.Lector2Name == "Maria") && (a.Slot.Time is "16:30" or "18:30"));
+
+        // Budi NEVER assigned to Harian Pagi (05:30, 06:00) or Mingguan Pagi (07:00, 09:00)
+        Assert.DoesNotContain(result.DailyAssignments, a => a.LectorName == "Budi" && a.Slot.Time is "05:30" or "06:00");
+        Assert.DoesNotContain(result.WeeklyAssignments, a =>
+            (a.Lector1Name == "Budi" || a.Lector2Name == "Budi") && (a.Slot.Time is "07:00" or "09:00"));
+    }
+
+    [Fact]
+    public void Validator_SpecificIncludeOutsideGeneralAvailability_EmitsAvailabilityConflictWarning_AndNeverOverridesGeneralUnavailability()
+    {
+        var batch = new ScheduleInputBatch
+        {
+            HasGeneralAvailabilityColumns = true,
+            HasSpecificRequestFlagColumn = true,
+            LectorRows =
+            [
+                new()
+                {
+                    SourceRowNumber = 2,
+                    Name = "Maria",
+                    AttendedMonthlyMeeting = "Ya",
+                    ExcusedMonthlyMeeting = "Tidak",
+                    HarianPagi = "Ya",
+                    HarianSore = "Tidak",
+                    MingguanKapanSaja = "Ya",
+                    HasSpecificRequest = "Ya"
+                },
+                new()
+                {
+                    SourceRowNumber = 3,
+                    Name = "Andi",
+                    AttendedMonthlyMeeting = "Ya",
+                    ExcusedMonthlyMeeting = "Tidak",
+                    HarianKapanSaja = "Ya",
+                    MingguanKapanSaja = "Ya",
+                    HasSpecificRequest = "Tidak"
+                }
+            ],
+            RequestRows =
+            [
+                // Conflicts with Maria's General Availability (harian_sore = Tidak)
+                new()
+                {
+                    SourceRowNumber = 2,
+                    LectorName = "Maria",
+                    RequestMode = "include",
+                    MassType = "harian",
+                    TimePeriod = "sore",
+                    Priority = "10",
+                    Notes = "Konflik dengan kesanggupan umum"
+                }
+            ]
+        };
+
+        ScheduleGenerationResult result = _generator.Generate(
+            batch,
+            ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 1));
+
+        Assert.True(result.IsValid);
+        Assert.Contains(result.Warnings, w =>
+            w.Category == ScheduleWarningCategory.AvailabilityConflict &&
+            w.Message.Contains("Maria") &&
+            w.Message.Contains("harian sore"));
+
+        // General availability still takes precedence: Maria is NEVER assigned to 17:30
+        Assert.DoesNotContain(result.DailyAssignments, a => a.LectorName == "Maria" && a.Slot.Time == "17:30");
+    }
+
+    [Fact]
+    public void Validator_HasSpecificRequestFlag_DetectsIncompleteEntriesAndFlagMismatches_AndPreservesNotes()
+    {
+        var batch = new ScheduleInputBatch
+        {
+            HasGeneralAvailabilityColumns = true,
+            HasSpecificRequestFlagColumn = true,
+            RequestsSheetDisplayName = "Specific Requests",
+            LectorRows =
+            [
+                // Flagged Ya, but 0 rows in Specific Requests -> IncompleteSpecificRequest warning
+                new()
+                {
+                    SourceRowNumber = 2,
+                    Name = "Maria",
+                    AttendedMonthlyMeeting = "Ya",
+                    ExcusedMonthlyMeeting = "Tidak",
+                    HarianKapanSaja = "Ya",
+                    MingguanKapanSaja = "Ya",
+                    HasSpecificRequest = "Ya"
+                },
+                // Flagged Tidak, but HAS a row in Specific Requests -> SpecificRequestFlagMismatch warning
+                new()
+                {
+                    SourceRowNumber = 3,
+                    Name = "Andi",
+                    AttendedMonthlyMeeting = "Ya",
+                    ExcusedMonthlyMeeting = "Tidak",
+                    HarianKapanSaja = "Ya",
+                    MingguanKapanSaja = "Ya",
+                    HasSpecificRequest = "Tidak"
+                }
+            ],
+            RequestRows =
+            [
+                new()
+                {
+                    SourceRowNumber = 2,
+                    LectorName = "Andi",
+                    RequestMode = "exclude",
+                    DateStart = "2026-06-02",
+                    DateEnd = "2026-06-03",
+                    Notes = "  Dinas luar kota  "
+                }
+            ]
+        };
+
+        ScheduleValidationResult result = _validator.Validate(batch);
+        Assert.True(result.IsValid);
+        Assert.Contains(result.Warnings, w =>
+            w.Category == ScheduleWarningCategory.IncompleteSpecificRequest &&
+            w.Message.Contains("Maria"));
+        Assert.Contains(result.Warnings, w =>
+            w.Category == ScheduleWarningCategory.SpecificRequestFlagMismatch &&
+            w.Message.Contains("Andi"));
+
+        LectorRequest req = Assert.Single(result.Requests);
+        Assert.Equal("Dinas luar kota", req.Notes);
+    }
+
+    [Fact]
+    public void Scheduler_MultipleSpecificRequestsPerLector_CombiningSpecificDateDateRangeWeeklyDayDayOfWeekTimePeriodAndNotes()
+    {
+        var batch = new ScheduleInputBatch
+        {
+            HasGeneralAvailabilityColumns = true,
+            HasSpecificRequestFlagColumn = true,
+            LectorRows =
+            [
+                new()
+                {
+                    SourceRowNumber = 2,
+                    Name = "Maria",
+                    AttendedMonthlyMeeting = "Ya",
+                    ExcusedMonthlyMeeting = "Tidak",
+                    HarianKapanSaja = "Ya",
+                    MingguanKapanSaja = "Ya",
+                    HasSpecificRequest = "Ya"
+                },
+                new()
+                {
+                    SourceRowNumber = 3,
+                    Name = "Andi",
+                    AttendedMonthlyMeeting = "Ya",
+                    ExcusedMonthlyMeeting = "Tidak",
+                    HarianKapanSaja = "Ya",
+                    MingguanKapanSaja = "Ya",
+                    HasSpecificRequest = "Tidak"
+                },
+                new()
+                {
+                    SourceRowNumber = 4,
+                    Name = "Budi",
+                    AttendedMonthlyMeeting = "Ya",
+                    ExcusedMonthlyMeeting = "Tidak",
+                    HarianKapanSaja = "Ya",
+                    MingguanKapanSaja = "Ya",
+                    HasSpecificRequest = "Tidak"
+                }
+            ],
+            RequestRows =
+            [
+                new()
+                {
+                    SourceRowNumber = 2,
+                    LectorName = "Maria",
+                    RequestMode = "exclude",
+                    DateStart = "2026-06-01",
+                    DateEnd = "2026-06-02",
+                    Notes = "Cuti kerja"
+                },
+                new()
+                {
+                    SourceRowNumber = 3,
+                    LectorName = "Maria",
+                    RequestMode = "exclude",
+                    MassType = "mingguan",
+                    WeeklyDay = "Sabtu",
+                    Notes = "Tidak bisa Sabtu sore"
+                },
+                new()
+                {
+                    SourceRowNumber = 4,
+                    LectorName = "Maria",
+                    RequestMode = "include",
+                    MassType = "harian",
+                    DayOfWeek = "Rabu",
+                    TimePeriod = "sore",
+                    SpecificDate = "2026-06-03",
+                    Priority = "9",
+                    Notes = "Bisa khusus Rabu 3 Juni sore"
+                }
+            ]
+        };
+
+        ScheduleGenerationResult result = _generator.Generate(
+            batch,
+            ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 1));
+
+        Assert.True(result.IsValid);
+        Assert.Empty(result.Warnings);
+        Assert.Equal(3, result.ValidatedRequests.Count);
+        Assert.Equal("Cuti kerja", result.ValidatedRequests[0].Notes);
+        Assert.Equal("Bisa khusus Rabu 3 Juni sore", result.ValidatedRequests[2].Notes);
+
+        Assert.DoesNotContain(result.DailyAssignments, a =>
+            a.LectorName == "Maria" && a.Slot.Date <= new DateOnly(2026, 6, 2));
+        Assert.DoesNotContain(result.WeeklyAssignments, a =>
+            (a.Lector1Name == "Maria" || a.Lector2Name == "Maria") && a.Slot.DayOfWeek == DayOfWeek.Saturday);
+        Assert.Contains(result.DailyAssignments, a =>
+            a.LectorName == "Maria" && a.Slot.Date == new DateOnly(2026, 6, 3) && a.Slot.Time == "17:30");
+    }
 }
