@@ -63,7 +63,8 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
             .ToList();
         int unexcusedCount = lectors.Count(l => l.Eligibility == LectorAttendanceEligibility.Unexcused);
 
-        // Pre-compute hard exclusions and summed include preference scores
+        // Pre-compute hard exclusions (General Availability + Specific 'exclude' requests)
+        // and summed include preference scores (only for eligible slots)
         var excludedPairs = new HashSet<(int LectorId, int SlotId)>();
         var includeScores = new Dictionary<(int LectorId, int SlotId), int>();
         var includeMatchCounts = new Dictionary<(int LectorId, int SlotId), int>();
@@ -74,13 +75,23 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
 
         foreach (LectorProfile lector in lectors)
         {
-            if (!requestsByLector.TryGetValue(lector.LectorId, out List<LectorRequest>? lectorRequests))
-            {
-                continue;
-            }
+            requestsByLector.TryGetValue(lector.LectorId, out List<LectorRequest>? lectorRequests);
 
             foreach (MassSlot slot in allSlots)
             {
+                // General Availability acts as a hard availability boundary:
+                // periods not selected on the Lectors sheet are unavailable regardless of specific include requests.
+                if (!lector.GeneralAvailability.IsAvailableForSlot(slot, _periodMapping))
+                {
+                    excludedPairs.Add((lector.LectorId, slot.SlotId));
+                    continue;
+                }
+
+                if (lectorRequests is null)
+                {
+                    continue;
+                }
+
                 bool isExcluded = false;
                 int scoreSum = 0;
                 int matchedIncludes = 0;
@@ -114,7 +125,7 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
             }
         }
 
-        var warnings = new List<ScheduleWarning>();
+        var warnings = new List<ScheduleWarning>(validation.Warnings);
 
         // Feasibility pre-checks
         if (attendedLectors.Count > dailySlots.Count)
@@ -490,7 +501,10 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
             DailyAssignments = dailyAssignments,
             WeeklyAssignments = weeklyAssignments,
             LectorSummaries = summaries,
+            ValidatedLectors = lectors,
             ValidatedRequests = validation.Requests,
+            HasSpecificRequestFlagColumn = input.HasSpecificRequestFlagColumn ||
+                input.LectorRows.Any(r => !string.IsNullOrWhiteSpace(r.HasSpecificRequest)),
             TotalLectors = lectors.Count,
             AttendedLectorCount = attendedLectors.Count,
             ExcusedLectorCount = excusedLectors.Count,

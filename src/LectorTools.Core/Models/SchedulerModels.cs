@@ -65,7 +65,10 @@ public enum ScheduleWarningCategory
     InfeasibleQuota = 0,
     InsufficientSlots = 1,
     UnfilledSlot = 2,
-    QuotaNotMet = 3
+    QuotaNotMet = 3,
+    IncompleteSpecificRequest = 4,
+    SpecificRequestFlagMismatch = 5,
+    AvailabilityConflict = 6
 }
 
 /// <summary>
@@ -112,6 +115,8 @@ public sealed class ScheduleCycleConfig
 
 /// <summary>
 /// Raw unvalidated row read from the 'Lectors' worksheet.
+/// Supports both the redesigned template (general availability + has_specific_request)
+/// and legacy templates without availability columns.
 /// </summary>
 public sealed class RawLectorInputRow
 {
@@ -120,10 +125,25 @@ public sealed class RawLectorInputRow
     public string? Name { get; init; }
     public string? AttendedMonthlyMeeting { get; init; }
     public string? ExcusedMonthlyMeeting { get; init; }
+    public string? HarianPagi { get; init; }
+    public string? HarianSore { get; init; }
+    public string? HarianKapanSaja { get; init; }
+    public string? MingguanPagi { get; init; }
+    public string? MingguanSore { get; init; }
+    public string? MingguanKapanSaja { get; init; }
+    public string? HasSpecificRequest { get; init; }
+
+    public bool HasAnyRawAvailabilityValue =>
+        !string.IsNullOrWhiteSpace(HarianPagi) ||
+        !string.IsNullOrWhiteSpace(HarianSore) ||
+        !string.IsNullOrWhiteSpace(HarianKapanSaja) ||
+        !string.IsNullOrWhiteSpace(MingguanPagi) ||
+        !string.IsNullOrWhiteSpace(MingguanSore) ||
+        !string.IsNullOrWhiteSpace(MingguanKapanSaja);
 }
 
 /// <summary>
-/// Raw unvalidated row read from the 'Requests' worksheet.
+/// Raw unvalidated row read from the 'Specific Requests' (or legacy 'Requests') worksheet.
 /// </summary>
 public sealed class RawRequestInputRow
 {
@@ -142,6 +162,7 @@ public sealed class RawRequestInputRow
     public string? MassType { get; init; }
     public string? WeeklyDay { get; init; }
     public string? SpecificDate { get; init; }
+    public string? Notes { get; init; }
 }
 
 /// <summary>
@@ -154,6 +175,9 @@ public sealed class ScheduleInputBatch
     public IReadOnlyList<RawRequestInputRow> RequestRows { get; init; } = [];
     public IReadOnlyList<string> HeaderErrors { get; init; } = [];
     public IReadOnlyList<string> MissingRequiredHeaders { get; init; } = [];
+    public bool HasGeneralAvailabilityColumns { get; init; }
+    public bool HasSpecificRequestFlagColumn { get; init; }
+    public string? RequestsSheetDisplayName { get; init; }
 }
 
 /// <summary>
@@ -173,7 +197,115 @@ public sealed record ScheduleValidationError(
 }
 
 /// <summary>
-/// Validated lector profile with resolved auto-generated/explicit ID and quota rules.
+/// General Mass-period availability declared on the 'Lectors' sheet.
+/// Expresses hard availability boundaries: periods NOT selected are unavailable for the lector.
+/// Legacy workbooks without availability columns use <see cref="Unrestricted"/> (HasAvailabilityData = false).
+/// </summary>
+public sealed class LectorGeneralAvailability
+{
+    public static LectorGeneralAvailability Unrestricted { get; } = new()
+    {
+        HasAvailabilityData = false
+    };
+
+    public bool HasAvailabilityData { get; init; } = true;
+    public bool HarianPagi { get; init; }
+    public bool HarianSore { get; init; }
+    public bool HarianKapanSaja { get; init; }
+    public bool MingguanPagi { get; init; }
+    public bool MingguanSore { get; init; }
+    public bool MingguanKapanSaja { get; init; }
+
+    public bool IsHarianPagiAvailable => !HasAvailabilityData || HarianKapanSaja || HarianPagi;
+    public bool IsHarianSoreAvailable => !HasAvailabilityData || HarianKapanSaja || HarianSore;
+    public bool HasAnyHarianSelection => HarianKapanSaja || HarianPagi || HarianSore;
+
+    public bool IsMingguanPagiAvailable => !HasAvailabilityData || MingguanKapanSaja || MingguanPagi;
+    public bool IsMingguanSoreAvailable => !HasAvailabilityData || MingguanKapanSaja || MingguanSore;
+    public bool HasAnyMingguanSelection => MingguanKapanSaja || MingguanPagi || MingguanSore;
+
+    public bool IsAvailableForPeriod(MassType massType, MassTimePeriod period)
+    {
+        if (!HasAvailabilityData)
+        {
+            return true;
+        }
+
+        return (massType, period) switch
+        {
+            (MassType.Harian, MassTimePeriod.Pagi) => IsHarianPagiAvailable,
+            (MassType.Harian, MassTimePeriod.Sore) => IsHarianSoreAvailable,
+            (MassType.Mingguan, MassTimePeriod.Pagi) => IsMingguanPagiAvailable,
+            (MassType.Mingguan, MassTimePeriod.Sore) => IsMingguanSoreAvailable,
+            _ => false
+        };
+    }
+
+    public bool IsAvailableForSlot(MassSlot slot, MassTimePeriodMapping? periodMapping = null) =>
+        MassSlotMatcher.MatchesGeneralAvailability(this, slot, periodMapping);
+
+    public string FormatHarianSummary(MassTimePeriodMapping? periodMapping = null)
+    {
+        if (!HasAvailabilityData)
+        {
+            return "Unrestricted (Legacy)";
+        }
+
+        MassTimePeriodMapping mapping = periodMapping ?? MassTimePeriodMapping.Default;
+        if (HarianKapanSaja || (HarianPagi && HarianSore))
+        {
+            string times = string.Join(", ",
+                mapping.GetTimes(MassType.Harian, MassTimePeriod.Pagi)
+                    .Concat(mapping.GetTimes(MassType.Harian, MassTimePeriod.Sore)));
+            return HarianKapanSaja ? $"Kapan Saja ({times})" : $"Pagi & Sore ({times})";
+        }
+
+        if (HarianPagi)
+        {
+            return $"Pagi ({string.Join(", ", mapping.GetTimes(MassType.Harian, MassTimePeriod.Pagi))})";
+        }
+
+        if (HarianSore)
+        {
+            return $"Sore ({string.Join(", ", mapping.GetTimes(MassType.Harian, MassTimePeriod.Sore))})";
+        }
+
+        return "None";
+    }
+
+    public string FormatMingguanSummary(MassTimePeriodMapping? periodMapping = null)
+    {
+        if (!HasAvailabilityData)
+        {
+            return "Unrestricted (Legacy)";
+        }
+
+        MassTimePeriodMapping mapping = periodMapping ?? MassTimePeriodMapping.Default;
+        if (MingguanKapanSaja || (MingguanPagi && MingguanSore))
+        {
+            string times = string.Join(", ",
+                mapping.GetTimes(MassType.Mingguan, MassTimePeriod.Pagi)
+                    .Concat(mapping.GetTimes(MassType.Mingguan, MassTimePeriod.Sore)));
+            return MingguanKapanSaja ? $"Kapan Saja ({times})" : $"Pagi & Sore ({times})";
+        }
+
+        if (MingguanPagi)
+        {
+            return $"Pagi ({string.Join(", ", mapping.GetTimes(MassType.Mingguan, MassTimePeriod.Pagi))})";
+        }
+
+        if (MingguanSore)
+        {
+            return $"Sore ({string.Join(", ", mapping.GetTimes(MassType.Mingguan, MassTimePeriod.Sore))})";
+        }
+
+        return "None";
+    }
+}
+
+/// <summary>
+/// Validated lector profile with resolved auto-generated/explicit ID, quota rules,
+/// general availability, and specific-request flag.
 /// </summary>
 public sealed class LectorProfile
 {
@@ -188,6 +320,8 @@ public sealed class LectorProfile
     public int? MaxHarian { get; init; }
     public required int MinMingguan { get; init; }
     public int? MaxMingguan { get; init; }
+    public LectorGeneralAvailability GeneralAvailability { get; init; } = LectorGeneralAvailability.Unrestricted;
+    public bool HasSpecificRequest { get; init; }
 }
 
 /// <summary>
@@ -213,82 +347,14 @@ public sealed class LectorRequest
     public WeeklyMassDay? WeeklyDay { get; init; }
     public string? RawWeeklyDay { get; init; }
     public DateOnly? SpecificDate { get; init; }
+    public string? Notes { get; init; }
 
     /// <summary>
     /// Returns true if and only if every non-null filter column matches the given Mass slot.
     /// Null filter columns act as wildcards.
     /// </summary>
-    public bool MatchesSlot(MassSlot slot, MassTimePeriodMapping? periodMapping = null)
-    {
-        ArgumentNullException.ThrowIfNull(slot);
-
-        if (WeekStart.HasValue && slot.Week < WeekStart.Value)
-        {
-            return false;
-        }
-
-        if (WeekEnd.HasValue && slot.Week > WeekEnd.Value)
-        {
-            return false;
-        }
-
-        if (DateStart.HasValue && slot.Date < DateStart.Value)
-        {
-            return false;
-        }
-
-        if (DateEnd.HasValue && slot.Date > DateEnd.Value)
-        {
-            return false;
-        }
-
-        if (SpecificDate.HasValue && slot.Date != SpecificDate.Value)
-        {
-            return false;
-        }
-
-        if (DayOfWeek.HasValue && slot.DayOfWeek != DayOfWeek.Value)
-        {
-            return false;
-        }
-
-        if (Time is not null && !string.Equals(slot.Time, Time, StringComparison.Ordinal))
-        {
-            return false;
-        }
-
-        if (TimePeriod.HasValue)
-        {
-            MassTimePeriodMapping mapping = periodMapping ?? MassTimePeriodMapping.Default;
-            if (!mapping.Matches(slot.MassType, TimePeriod.Value, slot.Time))
-            {
-                return false;
-            }
-        }
-
-        if (MassType.HasValue && slot.MassType != MassType.Value)
-        {
-            return false;
-        }
-
-        if (WeeklyDay.HasValue)
-        {
-            if (slot.MassType != Models.MassType.Mingguan)
-            {
-                return false;
-            }
-
-            DayOfWeek expectedDay = WeeklyDay.Value == WeeklyMassDay.Sabtu
-                ? System.DayOfWeek.Saturday
-                : System.DayOfWeek.Sunday;
-            if (slot.DayOfWeek != expectedDay)
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
+    public bool MatchesSlot(MassSlot slot, MassTimePeriodMapping? periodMapping = null) =>
+        MassSlotMatcher.MatchesRequest(this, slot, periodMapping);
 }
 
 /// <summary>
@@ -297,6 +363,7 @@ public sealed class LectorRequest
 public sealed class ScheduleValidationResult
 {
     public IReadOnlyList<ScheduleValidationError> Errors { get; init; } = [];
+    public IReadOnlyList<ScheduleWarning> Warnings { get; init; } = [];
     public IReadOnlyList<LectorProfile> Lectors { get; init; } = [];
     public IReadOnlyList<LectorRequest> Requests { get; init; } = [];
     public IReadOnlyDictionary<string, int> NameToIdMap { get; init; } =
@@ -437,7 +504,9 @@ public sealed class ScheduleGenerationResult
     public IReadOnlyList<DailyScheduleAssignment> DailyAssignments { get; init; } = [];
     public IReadOnlyList<WeeklyScheduleAssignment> WeeklyAssignments { get; init; } = [];
     public IReadOnlyList<LectorDutySummary> LectorSummaries { get; init; } = [];
+    public IReadOnlyList<LectorProfile> ValidatedLectors { get; init; } = [];
     public IReadOnlyList<LectorRequest> ValidatedRequests { get; init; } = [];
+    public bool HasSpecificRequestFlagColumn { get; init; }
     public int TotalLectors { get; init; }
     public int AttendedLectorCount { get; init; }
     public int ExcusedLectorCount { get; init; }
