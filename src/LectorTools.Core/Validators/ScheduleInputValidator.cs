@@ -451,6 +451,49 @@ public sealed class ScheduleInputValidator : ISchedulerInputValidator
                 rowValid = false;
             }
 
+            // 5b. specific_date (optional exact calendar date; if combined with date_start/date_end, must fall within range)
+            DateOnly? specificDate = null;
+            if (!string.IsNullOrWhiteSpace(raw.SpecificDate))
+            {
+                if (!SlotValueParser.TryParseDate(raw.SpecificDate, out DateOnly parsedSpecificDate))
+                {
+                    errors.Add(new ScheduleValidationError(
+                        RequestsSheetName,
+                        rowNum,
+                        "specific_date",
+                        $"Invalid 'specific_date' value '{raw.SpecificDate}'. Expected a valid date (e.g., YYYY-MM-DD)."));
+                    rowValid = false;
+                }
+                else
+                {
+                    specificDate = parsedSpecificDate;
+                }
+            }
+
+            bool hasInvertedDateRange = dateStart.HasValue && dateEnd.HasValue && dateStart.Value > dateEnd.Value;
+            if (specificDate.HasValue && !hasInvertedDateRange)
+            {
+                bool beforeStart = dateStart.HasValue && specificDate.Value < dateStart.Value;
+                bool afterEnd = dateEnd.HasValue && specificDate.Value > dateEnd.Value;
+                if (beforeStart || afterEnd)
+                {
+                    string rangeDescription = (dateStart, dateEnd) switch
+                    {
+                        (DateOnly ds, DateOnly de) => $"{ds:yyyy-MM-dd} to {de:yyyy-MM-dd}",
+                        (DateOnly ds, null) => $"on or after {ds:yyyy-MM-dd}",
+                        (null, DateOnly de) => $"on or before {de:yyyy-MM-dd}",
+                        _ => string.Empty
+                    };
+
+                    errors.Add(new ScheduleValidationError(
+                        RequestsSheetName,
+                        rowNum,
+                        "specific_date",
+                        $"'specific_date' ({specificDate.Value:yyyy-MM-dd}) falls outside the specified date range ({rangeDescription})."));
+                    rowValid = false;
+                }
+            }
+
             // 6. day_of_week (optional Indonesian or English day name)
             DayOfWeek? dayOfWeek = null;
             if (!string.IsNullOrWhiteSpace(raw.DayOfWeek))
@@ -550,6 +593,37 @@ public sealed class ScheduleInputValidator : ISchedulerInputValidator
                 }
             }
 
+            // 11. weekly_day (optional: Sabtu | Minggu; only applicable to Weekly Mass 'mingguan')
+            WeeklyMassDay? weeklyDay = null;
+            string? rawWeeklyDay = null;
+            if (!string.IsNullOrWhiteSpace(raw.WeeklyDay))
+            {
+                rawWeeklyDay = raw.WeeklyDay.Trim();
+                if (!TryParseWeeklyDay(rawWeeklyDay, out WeeklyMassDay parsedWeeklyDay))
+                {
+                    errors.Add(new ScheduleValidationError(
+                        RequestsSheetName,
+                        rowNum,
+                        "weekly_day",
+                        $"Invalid 'weekly_day' value '{rawWeeklyDay}'. Expected 'Sabtu' or 'Minggu', or leave blank."));
+                    rowValid = false;
+                }
+                else
+                {
+                    weeklyDay = parsedWeeklyDay;
+                }
+            }
+
+            if (weeklyDay.HasValue && massTypeValid && massType == MassType.Harian)
+            {
+                errors.Add(new ScheduleValidationError(
+                    RequestsSheetName,
+                    rowNum,
+                    "weekly_day",
+                    "'weekly_day' is only applicable to Weekly Mass ('mingguan') and cannot be used when 'mass_type' is 'harian'."));
+                rowValid = false;
+            }
+
             if (rowValid)
             {
                 requests.Add(new LectorRequest
@@ -568,7 +642,10 @@ public sealed class ScheduleInputValidator : ISchedulerInputValidator
                     Time = normalizedTime,
                     TimePeriod = timePeriod,
                     RawTimePeriod = rawTimePeriod,
-                    MassType = massType
+                    MassType = massType,
+                    WeeklyDay = weeklyDay,
+                    RawWeeklyDay = rawWeeklyDay,
+                    SpecificDate = specificDate
                 });
             }
         }
@@ -692,6 +769,30 @@ public sealed class ScheduleInputValidator : ISchedulerInputValidator
         if (trimmed.Equals("sore", StringComparison.OrdinalIgnoreCase))
         {
             timePeriod = MassTimePeriod.Sore;
+            return true;
+        }
+
+        return false;
+    }
+
+    public static bool TryParseWeeklyDay(string? raw, out WeeklyMassDay weeklyDay)
+    {
+        weeklyDay = WeeklyMassDay.Sabtu;
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return false;
+        }
+
+        string trimmed = raw.Trim();
+        if (trimmed.Equals("sabtu", StringComparison.OrdinalIgnoreCase))
+        {
+            weeklyDay = WeeklyMassDay.Sabtu;
+            return true;
+        }
+
+        if (trimmed.Equals("minggu", StringComparison.OrdinalIgnoreCase))
+        {
+            weeklyDay = WeeklyMassDay.Minggu;
             return true;
         }
 

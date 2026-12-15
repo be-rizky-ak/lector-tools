@@ -21,6 +21,15 @@ public enum MassTimePeriod
 }
 
 /// <summary>
+/// Weekly Mass day preference ('Sabtu' or 'Minggu') for scheduling requests.
+/// </summary>
+public enum WeeklyMassDay
+{
+    Sabtu = 0,
+    Minggu = 1
+}
+
+/// <summary>
 /// Scheduling request mode: weighted preference ("include") or hard exclusion ("exclude").
 /// </summary>
 public enum RequestMode
@@ -131,6 +140,8 @@ public sealed class RawRequestInputRow
     public string? Time { get; init; }
     public string? TimePeriod { get; init; }
     public string? MassType { get; init; }
+    public string? WeeklyDay { get; init; }
+    public string? SpecificDate { get; init; }
 }
 
 /// <summary>
@@ -199,6 +210,9 @@ public sealed class LectorRequest
     public MassTimePeriod? TimePeriod { get; init; }
     public string? RawTimePeriod { get; init; }
     public MassType? MassType { get; init; }
+    public WeeklyMassDay? WeeklyDay { get; init; }
+    public string? RawWeeklyDay { get; init; }
+    public DateOnly? SpecificDate { get; init; }
 
     /// <summary>
     /// Returns true if and only if every non-null filter column matches the given Mass slot.
@@ -228,6 +242,11 @@ public sealed class LectorRequest
             return false;
         }
 
+        if (SpecificDate.HasValue && slot.Date != SpecificDate.Value)
+        {
+            return false;
+        }
+
         if (DayOfWeek.HasValue && slot.DayOfWeek != DayOfWeek.Value)
         {
             return false;
@@ -250,6 +269,22 @@ public sealed class LectorRequest
         if (MassType.HasValue && slot.MassType != MassType.Value)
         {
             return false;
+        }
+
+        if (WeeklyDay.HasValue)
+        {
+            if (slot.MassType != Models.MassType.Mingguan)
+            {
+                return false;
+            }
+
+            DayOfWeek expectedDay = WeeklyDay.Value == WeeklyMassDay.Sabtu
+                ? System.DayOfWeek.Saturday
+                : System.DayOfWeek.Sunday;
+            if (slot.DayOfWeek != expectedDay)
+            {
+                return false;
+            }
         }
 
         return true;
