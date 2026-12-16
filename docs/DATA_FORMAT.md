@@ -157,31 +157,35 @@ UTF-8 encoded RFC 4180 CSV export of either the **Summary Ranking** or **Per-Slo
 ## 7. Module B — Automated Duty Scheduler Input & Export Formats
 
 ### 7.1 Downloadable Input Template (`Scheduler_Input_Template.xlsx`)
-Click **Download Excel Template** inside **Schedule Generator** to generate a 4-sheet workbook:
+Click **Download Excel Template** inside **Schedule Generator** to generate a workbook with 4 visible sheets (`Lectors`, `Specific Requests`, `Examples`, `Instructions`) plus 1 hidden helper sheet (`_Lookup`):
 1. **`Lectors`** *(Clean, directly importable — no dummy rows)*:
-   - Required columns: `name`, `attended_monthly_meeting`, `excused_monthly_meeting`
-   - Optional column: `lector_id` (if omitted, a deterministic 1-based integer is auto-assigned in memory during load)
-   - Validation rules: `name` must be non-empty and unique (case-insensitive, trimmed); `attended_monthly_meeting = true` AND `excused_monthly_meeting = true` is rejected as a validation error.
-2. **`Requests`** *(Clean, directly importable — zero, one, or many rows per lector)*:
-   - Columns: `request_id`, `lector_name`, `request_mode`, `priority`, `week_start`, `week_end`, `date_start`, `date_end`, `day_of_week`, `time`, `mass_type`, `time_period`, `weekly_day`, `specific_date`
-   - Excel dropdown & date validations (rows `2..1000`):
-     - `lector_name`: Dynamic dropdown (`=LectorNames`) backed by workbook-scoped named range `OFFSET(Lectors!$A$2,0,0,MAX(1,COUNTA(Lectors!$A$2:$A$1000)),1)` so newly added lectors in `Lectors.name` appear automatically.
+   - **Required columns**: `name`, `attended_monthly_meeting`, `excused_monthly_meeting` (`Ya`/`Tidak` dropdown; also accepts `Yes`/`No`, `true`/`false`, `1`/`0`).
+   - **General Availability columns** (`Ya`/`Tidak` dropdown; blank treated as `Tidak`):
+     - Daily Mass (`harian`): `harian_pagi` (`05:30`, `06:00`), `harian_sore` (`17:30`), `harian_kapan_saja` (all Daily Mass times).
+     - Weekly Mass (`mingguan`): `mingguan_pagi` (`07:00`, `09:00`), `mingguan_sore` (`16:30`, `18:30`), `mingguan_kapan_saja` (all Weekly Mass times).
+   - **Specific request flag**: `has_specific_request` (`Ya`/`Tidak` dropdown; blank treated as `Tidak`).
+   - **Validation rules**:
+     - `name` must be non-empty and unique (case-insensitive, trimmed); `attended = Ya` AND `excused = Ya` is rejected.
+     - When availability columns are present, `Attended` lectors must select at least one `Harian` and one `Mingguan` option; `Excused` lectors must select at least one `Harian` option (blank `Mingguan` is valid); `Unexcused` lectors may leave all availability blank.
+     - Selecting `Kapan Saja` alongside individual period flags (`pagi`/`sore`) is valid (individual flags treated as redundant).
+     - Unselected periods act as **hard unavailability constraints** in the scheduler.
+   - **Legacy compatibility**: Optional `lector_id` is still accepted on import; legacy workbooks without availability columns default to unrestricted general availability.
+2. **`Specific Requests`** *(Clean, directly importable — unlimited rows per lector; legacy `Requests` sheet name also accepted on import)*:
+   - **Template columns (12 user-friendly columns; technical `request_id`/`lector_id` hidden from ordinary users)**:
+     `lector_name`, `request_mode`, `mass_type`, `time_period`, `weekly_day`, `specific_date`, `date_start`, `date_end`, `week_start`, `week_end`, `priority`, `notes`
+   - **Excel dropdown & date validations (rows `2..1000`)**:
+     - `lector_name`: Dynamic dropdown (`=SpecificRequestLectors`) backed by hidden `_Lookup` sheet (`COUNT` + `INDEX`/`MATCH`, classic Excel-compatible with zero dynamic-array `#SPILL!` issues) and defined name `OFFSET(_Lookup!$B$2,0,0,MAX(1,COUNT(_Lookup!$A$2:$A$1000)),1)`. Automatically lists **only** lectors marked `has_specific_request = Ya` on `Lectors`.
      - `request_mode`: `include`, `exclude`
      - `mass_type`: `harian`, `mingguan`
      - `time_period`: `pagi`, `sore`
      - `weekly_day`: `Sabtu`, `Minggu`
-     - `specific_date`: Excel date validation (`2000-01-01` to `2100-12-31`, `IgnoreBlanks = true`) formatted `yyyy-MM-dd`
-   - Required columns: `lector_name` (must match `Lectors.name`, case-insensitive & trimmed; `lector_id` is resolved internally) and `request_mode` (`include` or `exclude`, case-insensitive).
-   - Optional filter columns (blank = wildcard; all populated filters evaluated as conjunction):
-     - `priority`: positive integer (defaults to `1` if blank); summed across all matching `include` requests for each `(lector, slot)` pair.
-     - `week_start`, `week_end`: inclusive 1-based cycle week bounds (`week_start <= week_end`), where `week = ((date.DayNumber - cycleStartDate.DayNumber) / 7) + 1`.
-     - `date_start`, `date_end`: inclusive `YYYY-MM-DD` (or Excel date cell) bounds (`date_start <= date_end`).
-     - `day_of_week`: Indonesian (`Senin`..`Minggu`) or English (`Monday`..`Sunday`), case-insensitive.
-     - `time`: exact 24-hour `HH:mm` (or Excel time cell). Can be left empty when using `time_period`.
-     - `mass_type`: `harian` or `mingguan` (case-insensitive).
-     - `time_period`: `pagi` or `sore` (case-insensitive, whitespace-tolerant; `morning` is also accepted as an alias for `pagi`). Optional — legacy workbooks without a `time_period` column remain fully compatible. If both `time` and `time_period` are populated, `time` must belong to the mapped times for `time_period` (for the specified `mass_type`, or at least one `MassType` when `mass_type` is blank); conflicts produce a validation error.
-     - `weekly_day`: `Sabtu` or `Minggu` (case-insensitive, whitespace-tolerant), or blank (both Saturday and Sunday eligible). Applicable **only** to Weekly Mass (`mingguan`) — matches only `MassType.Mingguan` slots on Saturday (`Sabtu`) or Sunday (`Minggu`), even if `mass_type` is left blank. Unsupported values or combining `weekly_day` with `mass_type = harian` produce a validation error.
-     - `specific_date`: exact calendar date formatted `YYYY-MM-DD` (or Excel date cell), or blank (no exact-date restriction). Applies to both Daily (`harian`) and Weekly (`mingguan`) Masses and matches only slots where `slot.Date == specific_date`. If combined with `date_start` and/or `date_end`, `specific_date` must fall within the specified inclusive range; malformed or out-of-range values produce a validation error. Legacy workbooks without `weekly_day` or `specific_date` remain 100% compatible.
+     - `specific_date`, `date_start`, `date_end`: Excel date validation (`2000-01-01` to `2100-12-31`, `IgnoreBlanks = true`) formatted `yyyy-MM-dd`
+   - **Backward-compatible legacy columns**: `request_id`, `day_of_week`, and exact `time` (`HH:mm`) continue to be supported on import if present in existing workbooks.
+   - **Interaction & diagnostics**:
+     - All populated filters evaluate as conjunction (AND); blank optional columns act as wildcards.
+     - `exclude` further restricts eligible slots (hard constraint). `include` adds weighted `priority` (default `1`) on eligible slots and never overrides General Unavailability (conflicts emit `AvailabilityConflict` diagnostic warnings).
+     - `has_specific_request = Ya` with 0 entries in `Specific Requests` emits `IncompleteSpecificRequest`; `has_specific_request = Tidak` with entries emits `SpecificRequestFlagMismatch`.
+     - `notes` (also accepts `catatan`) is preserved trimmed for traceability and shown in the UI preview.
 
    **Period-to-Time Mapping (`MassTimePeriodMapping`)**:
 
@@ -192,8 +196,9 @@ Click **Download Excel Template** inside **Schedule Generator** to generate a 4-
    | `mingguan` (Weekly) | `pagi` (`morning`) | `07:00`, `09:00` |
    | `mingguan` (Weekly) | `sore` | `16:30`, `18:30` |
 
-3. **`Examples`**: Reference-only sample `Lectors` and `Requests` tables illustrating `time_period`, exact `time`, `weekly_day`, and `specific_date` patterns (ignored during import).
-4. **`Instructions`**: Complete column reference, dropdown guidance, period-to-time mapping, eligibility quota rules, and scheduling conventions.
+3. **`Examples`**: Reference-only Indonesian-guided sample `Lectors` (with General Availability & `has_specific_request`) and `Specific Requests` tables (ignored during import).
+4. **`Instructions`**: Complete Indonesian-guided workflow, column reference, General Availability rules, and Specific Request rules (ignored during import).
+5. **`_Lookup`** *(Hidden)*: Classic Excel-compatible helper sheet powering the `SpecificRequestLectors` dynamic dropdown (ignored during import).
 
 ### 7.2 Exported Schedule Workbook (`.xlsx`) — 4 Required Sheets
 1. **`schedule_harian`**: `day`, `date`, `time`, `lector`, `reading_title` (auto-populated with verified Indonesian liturgical reading titles or coordinator manual edits; left blank when unavailable).
