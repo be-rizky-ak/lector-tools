@@ -1654,4 +1654,199 @@ public sealed class SchedulerTests
         Assert.Contains(conflictResult.Errors, e => e.SourceRowNumber == 2 && e.FieldName == "time_period" && e.Message.Contains("17:30"));
         Assert.Contains(conflictResult.Errors, e => e.SourceRowNumber == 3 && e.FieldName == "time_period" && e.Message.Contains("07:00"));
     }
+
+    [Fact]
+    public void Validator_DayOfWeek_AcceptsAllSevenIndonesianAndEnglishDays_AndPriorityAliases()
+    {
+        var batch = new ScheduleInputBatch
+        {
+            HasGeneralAvailabilityColumns = true,
+            HasSpecificRequestFlagColumn = true,
+            RequestsSheetDisplayName = "Specific Requests",
+            LectorRows =
+            [
+                new()
+                {
+                    SourceRowNumber = 2,
+                    Name = "Maria",
+                    AttendedMonthlyMeeting = "Ya",
+                    ExcusedMonthlyMeeting = "Tidak",
+                    HarianKapanSaja = "Ya",
+                    MingguanKapanSaja = "Ya",
+                    HasSpecificRequest = "Ya"
+                }
+            ],
+            RequestRows =
+            [
+                new() { SourceRowNumber = 2, LectorName = "Maria", RequestMode = "exclude", MassType = "harian", DayOfWeek = "Senin", Priority = "normal" },
+                new() { SourceRowNumber = 3, LectorName = "Maria", RequestMode = "exclude", MassType = "harian", DayOfWeek = " selasa ", Priority = "HIGH" },
+                new() { SourceRowNumber = 4, LectorName = "Maria", RequestMode = "exclude", MassType = "harian", DayOfWeek = "RABU" },
+                new() { SourceRowNumber = 5, LectorName = "Maria", RequestMode = "exclude", MassType = "harian", DayOfWeek = "Kamis" },
+                new() { SourceRowNumber = 6, LectorName = "Maria", RequestMode = "exclude", MassType = "harian", DayOfWeek = "Jumat" },
+                new() { SourceRowNumber = 7, LectorName = "Maria", RequestMode = "include", MassType = "harian", DayOfWeek = "Sabtu", TimePeriod = "pagi", Priority = "high" },
+                new() { SourceRowNumber = 8, LectorName = "Maria", RequestMode = "include", MassType = "mingguan", DayOfWeek = "Sabtu", TimePeriod = "sore" },
+                new() { SourceRowNumber = 9, LectorName = "Maria", RequestMode = "include", MassType = "mingguan", DayOfWeek = "Minggu", Priority = "normal" },
+                new() { SourceRowNumber = 10, LectorName = "Maria", RequestMode = "exclude", DayOfWeek = "Thursday" }
+            ]
+        };
+
+        ScheduleValidationResult result = _validator.Validate(batch);
+        Assert.True(result.IsValid, string.Join("; ", result.Errors.Select(e => e.FormattedMessage)));
+        Assert.Equal(9, result.Requests.Count);
+        Assert.Equal(DayOfWeek.Monday, result.Requests[0].DayOfWeek);
+        Assert.Equal(1, result.Requests[0].Priority);
+        Assert.Equal(DayOfWeek.Tuesday, result.Requests[1].DayOfWeek);
+        Assert.Equal(3, result.Requests[1].Priority);
+        Assert.Equal(DayOfWeek.Wednesday, result.Requests[2].DayOfWeek);
+        Assert.Equal(DayOfWeek.Thursday, result.Requests[3].DayOfWeek);
+        Assert.Equal(DayOfWeek.Friday, result.Requests[4].DayOfWeek);
+        Assert.Equal(DayOfWeek.Saturday, result.Requests[5].DayOfWeek);
+        Assert.Equal(DayOfWeek.Saturday, result.Requests[6].DayOfWeek);
+        Assert.Equal(DayOfWeek.Sunday, result.Requests[7].DayOfWeek);
+        Assert.Equal(DayOfWeek.Thursday, result.Requests[8].DayOfWeek);
+    }
+
+    [Fact]
+    public void Validator_DayOfWeekImpossibleCombinations_RejectsZeroSlotMassTypeTimeAndSpecificDateMismatches()
+    {
+        var batch = new ScheduleInputBatch
+        {
+            HasGeneralAvailabilityColumns = true,
+            HasSpecificRequestFlagColumn = true,
+            RequestsSheetDisplayName = "Specific Requests",
+            LectorRows =
+            [
+                new()
+                {
+                    SourceRowNumber = 2,
+                    Name = "Maria",
+                    AttendedMonthlyMeeting = "Ya",
+                    ExcusedMonthlyMeeting = "Tidak",
+                    HarianKapanSaja = "Ya",
+                    MingguanKapanSaja = "Ya",
+                    HasSpecificRequest = "Ya"
+                }
+            ],
+            RequestRows =
+            [
+                // Row 2: mingguan on Senin (Weekly Mass only on Sabtu/Minggu)
+                new() { SourceRowNumber = 2, LectorName = "Maria", RequestMode = "exclude", MassType = "mingguan", DayOfWeek = "Senin" },
+                // Row 3: mingguan on Jumat
+                new() { SourceRowNumber = 3, LectorName = "Maria", RequestMode = "include", MassType = "mingguan", DayOfWeek = "Jumat" },
+                // Row 4: harian on Minggu (Daily Mass only on Senin..Sabtu)
+                new() { SourceRowNumber = 4, LectorName = "Maria", RequestMode = "exclude", MassType = "harian", DayOfWeek = "Minggu" },
+                // Row 5: mingguan + Sabtu + pagi (Saturday Weekly Mass only has 16:30, 18:30)
+                new() { SourceRowNumber = 5, LectorName = "Maria", RequestMode = "include", MassType = "mingguan", DayOfWeek = "Sabtu", TimePeriod = "pagi" },
+                // Row 6: harian + Sabtu + sore (Saturday Daily Mass only has 05:30, 06:00)
+                new() { SourceRowNumber = 6, LectorName = "Maria", RequestMode = "exclude", MassType = "harian", DayOfWeek = "Sabtu", TimePeriod = "sore" },
+                // Row 7: harian + Sabtu + 17:30 (no 17:30 Daily Mass on Saturday)
+                new() { SourceRowNumber = 7, LectorName = "Maria", RequestMode = "include", MassType = "harian", DayOfWeek = "Sabtu", Time = "17:30" },
+                // Row 8: mingguan + Sabtu + 07:00 (07:00 is Sunday Weekly Mass only)
+                new() { SourceRowNumber = 8, LectorName = "Maria", RequestMode = "include", MassType = "mingguan", DayOfWeek = "Sabtu", Time = "07:00" },
+                // Row 9: specific_date (2026-06-07 is Sunday) conflicts with day_of_week = Senin
+                new() { SourceRowNumber = 9, LectorName = "Maria", RequestMode = "exclude", DayOfWeek = "Senin", SpecificDate = "2026-06-07" }
+            ]
+        };
+
+        ScheduleValidationResult result = _validator.Validate(batch);
+        Assert.False(result.IsValid);
+        Assert.Equal(8, result.Errors.Count);
+        Assert.Contains(result.Errors, e => e.SourceRowNumber == 2 && e.FieldName == "day_of_week" && e.Message.Contains("Sabtu and Minggu"));
+        Assert.Contains(result.Errors, e => e.SourceRowNumber == 3 && e.FieldName == "day_of_week" && e.Message.Contains("Sabtu and Minggu"));
+        Assert.Contains(result.Errors, e => e.SourceRowNumber == 4 && e.FieldName == "day_of_week" && e.Message.Contains("Senin through Sabtu"));
+        Assert.Contains(result.Errors, e => e.SourceRowNumber == 5 && e.FieldName == "time_period" && e.Message.Contains("16:30, 18:30"));
+        Assert.Contains(result.Errors, e => e.SourceRowNumber == 6 && e.FieldName == "time_period" && e.Message.Contains("05:30, 06:00"));
+        Assert.Contains(result.Errors, e => e.SourceRowNumber == 7 && e.FieldName == "time" && e.Message.Contains("05:30, 06:00"));
+        Assert.Contains(result.Errors, e => e.SourceRowNumber == 8 && e.FieldName == "time" && e.Message.Contains("16:30, 18:30"));
+        Assert.Contains(result.Errors, e => e.SourceRowNumber == 9 && e.FieldName == "day_of_week" && e.Message.Contains("2026-06-07") && e.Message.Contains("Minggu"));
+    }
+
+    [Fact]
+    public void Scheduler_DayOfWeekDailyAndWeeklyRequests_EnforcesMonThuExclusionsAndSatSunWeeklyRules()
+    {
+        var batch = new ScheduleInputBatch
+        {
+            HasGeneralAvailabilityColumns = true,
+            HasSpecificRequestFlagColumn = true,
+            RequestsSheetDisplayName = "Specific Requests",
+            LectorRows =
+            [
+                new() { SourceRowNumber = 2, Name = "Maria", AttendedMonthlyMeeting = "Ya", ExcusedMonthlyMeeting = "Tidak", HarianKapanSaja = "Ya", MingguanKapanSaja = "Ya", HasSpecificRequest = "Ya" },
+                new() { SourceRowNumber = 3, Name = "Andi", AttendedMonthlyMeeting = "Ya", ExcusedMonthlyMeeting = "Tidak", HarianKapanSaja = "Ya", MingguanKapanSaja = "Ya", HasSpecificRequest = "Ya" },
+                new() { SourceRowNumber = 4, Name = "Budi", AttendedMonthlyMeeting = "Ya", ExcusedMonthlyMeeting = "Tidak", HarianKapanSaja = "Ya", MingguanKapanSaja = "Ya", HasSpecificRequest = "Tidak" }
+            ],
+            RequestRows =
+            [
+                // Maria excludes Monday & Thursday Daily Mass, excludes Saturday Weekly Mass, prefers Sunday Weekly Mass
+                new() { SourceRowNumber = 2, LectorName = "Maria", RequestMode = "exclude", MassType = "harian", DayOfWeek = "Senin" },
+                new() { SourceRowNumber = 3, LectorName = "Maria", RequestMode = "exclude", MassType = "harian", DayOfWeek = "Kamis" },
+                new() { SourceRowNumber = 4, LectorName = "Maria", RequestMode = "exclude", MassType = "mingguan", DayOfWeek = "Sabtu" },
+                new() { SourceRowNumber = 5, LectorName = "Maria", RequestMode = "include", MassType = "mingguan", DayOfWeek = "Minggu", Priority = "high" },
+                // Andi prefers Saturday Daily Mass (morning) and Saturday Weekly Mass
+                new() { SourceRowNumber = 6, LectorName = "Andi", RequestMode = "include", MassType = "harian", DayOfWeek = "Sabtu", Priority = "high" },
+                new() { SourceRowNumber = 7, LectorName = "Andi", RequestMode = "include", MassType = "mingguan", DayOfWeek = "Sabtu", Priority = "high" }
+            ]
+        };
+
+        ScheduleGenerationResult result = _generator.Generate(
+            batch,
+            ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 1));
+
+        Assert.True(result.IsValid, string.Join("; ", result.ValidationErrors.Select(e => e.FormattedMessage)));
+        Assert.Empty(result.Warnings);
+
+        Assert.DoesNotContain(result.DailyAssignments, a =>
+            a.LectorName == "Maria" && a.Slot.DayOfWeek == DayOfWeek.Monday);
+        Assert.DoesNotContain(result.DailyAssignments, a =>
+            a.LectorName == "Maria" && a.Slot.DayOfWeek == DayOfWeek.Thursday);
+        Assert.DoesNotContain(result.WeeklyAssignments, a =>
+            a.Slot.DayOfWeek == DayOfWeek.Saturday && (a.Lector1Name == "Maria" || a.Lector2Name == "Maria"));
+        Assert.Contains(result.WeeklyAssignments, a =>
+            a.Slot.DayOfWeek == DayOfWeek.Sunday && (a.Lector1Name == "Maria" || a.Lector2Name == "Maria"));
+        Assert.Contains(result.DailyAssignments, a =>
+            a.LectorName == "Andi" && a.Slot.DayOfWeek == DayOfWeek.Saturday);
+        Assert.Contains(result.WeeklyAssignments, a =>
+            a.Slot.DayOfWeek == DayOfWeek.Saturday && (a.Lector1Name == "Andi" || a.Lector2Name == "Andi"));
+    }
+
+    [Fact]
+    public void Validator_LegacyWeeklyDayBackwardCompatibility_MapsIntoDayOfWeek_AndRejectsConflictingPair()
+    {
+        var compatibleBatch = new ScheduleInputBatch
+        {
+            LectorRows = [Lector(2, "Maria", "true", "false")],
+            RequestRows =
+            [
+                // Legacy weekly_day only -> mapped into unified DayOfWeek
+                Request(2, "Maria", "exclude", massType: "mingguan", weeklyDay: "Sabtu"),
+                // Both day_of_week and weekly_day agreeing -> accepted cleanly
+                Request(3, "Maria", "include", massType: "mingguan", dayOfWeek: "Minggu", weeklyDay: "Minggu")
+            ]
+        };
+
+        ScheduleValidationResult valid = _validator.Validate(compatibleBatch);
+        Assert.True(valid.IsValid, string.Join("; ", valid.Errors.Select(e => e.FormattedMessage)));
+        Assert.Equal(2, valid.Requests.Count);
+        Assert.Equal(DayOfWeek.Saturday, valid.Requests[0].DayOfWeek);
+        Assert.Equal(WeeklyMassDay.Sabtu, valid.Requests[0].WeeklyDay);
+        Assert.Equal(DayOfWeek.Sunday, valid.Requests[1].DayOfWeek);
+        Assert.Equal(WeeklyMassDay.Minggu, valid.Requests[1].WeeklyDay);
+
+        // Conflicting day_of_week and weekly_day on the same row -> clear validation error
+        var conflictBatch = new ScheduleInputBatch
+        {
+            LectorRows = [Lector(2, "Maria", "true", "false")],
+            RequestRows =
+            [
+                Request(2, "Maria", "exclude", massType: "mingguan", dayOfWeek: "Minggu", weeklyDay: "Sabtu")
+            ]
+        };
+
+        ScheduleValidationResult invalid = _validator.Validate(conflictBatch);
+        Assert.False(invalid.IsValid);
+        ScheduleValidationError err = Assert.Single(invalid.Errors);
+        Assert.Equal("day_of_week", err.FieldName);
+        Assert.Contains("Conflicting 'day_of_week'", err.Message);
+        Assert.Contains("weekly_day", err.Message);
+    }
 }

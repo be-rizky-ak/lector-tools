@@ -74,8 +74,8 @@ public sealed class SchedulerExcelTests : IDisposable
             IXLWorksheet specificReqsWs = wb.Worksheet(ExcelSchedulerTemplateGenerator.SpecificRequestsSheetName);
             Assert.Equal(
                 [
-                    "lector_name", "request_mode", "mass_type", "time_period", "time",
-                    "weekly_day", "specific_date", "date_start", "date_end",
+                    "lector_name", "request_mode", "mass_type", "day_of_week", "time_period",
+                    "time", "specific_date", "date_start", "date_end",
                     "week_start", "week_end", "priority", "notes"
                 ],
                 Enumerable.Range(1, 13).Select(c => specificReqsWs.Cell(1, c).GetString()).ToArray());
@@ -127,9 +127,9 @@ public sealed class SchedulerExcelTests : IDisposable
             // Row 2: Maria is auto-populated in Column A; fill only detail columns B..M
             reqWs.Cell(2, 2).Value = "include";
             reqWs.Cell(2, 3).Value = "mingguan";
-            reqWs.Cell(2, 4).Value = "pagi";
-            reqWs.Cell(2, 6).Value = "Minggu";
-            reqWs.Cell(2, 12).Value = 5;
+            reqWs.Cell(2, 4).Value = "Minggu";
+            reqWs.Cell(2, 5).Value = "pagi";
+            reqWs.Cell(2, 12).Value = "high";
             reqWs.Cell(2, 13).Value = "Lebih nyaman Minggu pagi";
 
             // Row 3: Andi is auto-populated in Column A; fill only detail columns B..M
@@ -328,16 +328,16 @@ public sealed class SchedulerExcelTests : IDisposable
             Assert.Equal(XLAllowedValues.List, massTypeDv.AllowedValues);
             Assert.Equal("\"harian,mingguan\"", massTypeDv.MinValue);
 
-            IXLDataValidation periodDv = reqWs.Cell(2, 4).GetDataValidation();
+            IXLDataValidation dayOfWeekDv = reqWs.Cell(2, 4).GetDataValidation();
+            Assert.Equal(XLAllowedValues.List, dayOfWeekDv.AllowedValues);
+            Assert.Equal("\"Senin,Selasa,Rabu,Kamis,Jumat,Sabtu,Minggu\"", dayOfWeekDv.MinValue);
+
+            IXLDataValidation periodDv = reqWs.Cell(2, 5).GetDataValidation();
             Assert.Equal(XLAllowedValues.List, periodDv.AllowedValues);
             Assert.Equal("\"pagi,sore\"", periodDv.MinValue);
 
-            // Exact time column (5): HH:mm formatting
-            Assert.Equal("HH:mm", reqWs.Column(5).Style.NumberFormat.Format);
-
-            IXLDataValidation weeklyDayDv = reqWs.Cell(2, 6).GetDataValidation();
-            Assert.Equal(XLAllowedValues.List, weeklyDayDv.AllowedValues);
-            Assert.Equal("\"Sabtu,Minggu\"", weeklyDayDv.MinValue);
+            // Exact time column (6): HH:mm formatting
+            Assert.Equal("HH:mm", reqWs.Column(6).Style.NumberFormat.Format);
 
             // Date-validated columns: specific_date (7), date_start (8), date_end (9)
             for (int dateCol = 7; dateCol <= 9; dateCol++)
@@ -348,6 +348,11 @@ public sealed class SchedulerExcelTests : IDisposable
                 Assert.True(dateDv.IgnoreBlanks);
                 Assert.Equal("yyyy-MM-dd", reqWs.Column(dateCol).Style.DateFormat.Format);
             }
+
+            // Week start/end (10-11) and priority (12) dropdowns
+            Assert.Equal("\"1,2,3,4,5\"", reqWs.Cell(2, 10).GetDataValidation().MinValue);
+            Assert.Equal("\"1,2,3,4,5\"", reqWs.Cell(2, 11).GetDataValidation().MinValue);
+            Assert.Equal("\"normal,high\"", reqWs.Cell(2, 12).GetDataValidation().MinValue);
         }
 
         // Verify raw OOXML inside the .xlsx archive
@@ -451,17 +456,17 @@ public sealed class SchedulerExcelTests : IDisposable
             // Row 2 (Maria primary auto-row): Maria excludes Saturday Weekly Mass
             reqWs.Cell(2, 2).Value = "exclude";
             reqWs.Cell(2, 3).Value = "mingguan";
-            reqWs.Cell(2, 6).Value = "Sabtu";
+            reqWs.Cell(2, 4).Value = "Sabtu";
             reqWs.Cell(2, 13).Value = "Tidak bisa Sabtu";
 
             // Row 202 (Additional row): Maria prefers exact Sunday 2026-06-07 morning
             reqWs.Cell(202, 1).Value = "Maria";
             reqWs.Cell(202, 2).Value = "include";
             reqWs.Cell(202, 3).Value = "mingguan";
-            reqWs.Cell(202, 4).Value = "morning";
-            reqWs.Cell(202, 6).Value = "Minggu";
+            reqWs.Cell(202, 4).Value = "Minggu";
+            reqWs.Cell(202, 5).Value = "morning";
             reqWs.Cell(202, 7).Value = new DateTime(2026, 6, 7);
-            reqWs.Cell(202, 12).Value = 10;
+            reqWs.Cell(202, 12).Value = "high";
             reqWs.Cell(202, 13).Value = "Prioritas Minggu pagi 7 Juni";
 
             // Row 3 (Andi primary auto-row): Andi excluded from exact Wednesday 2026-06-03 Daily Mass
@@ -475,7 +480,7 @@ public sealed class SchedulerExcelTests : IDisposable
         ScheduleInputBatch batch = await _inputReader.ReadAsync(templatePath);
         Assert.Empty(batch.HeaderErrors);
         Assert.Equal(3, batch.RequestRows.Count);
-        Assert.Equal("Sabtu", batch.RequestRows[0].WeeklyDay);
+        Assert.Equal("Sabtu", batch.RequestRows[0].DayOfWeek);
         Assert.Equal("2026-06-03", batch.RequestRows[1].SpecificDate);
         Assert.Equal("2026-06-07", batch.RequestRows[2].SpecificDate);
         Assert.Equal("morning", batch.RequestRows[2].TimePeriod);
@@ -489,7 +494,7 @@ public sealed class SchedulerExcelTests : IDisposable
         Assert.Equal(3, result.ValidatedRequests.Count);
         Assert.Equal(MassTimePeriod.Pagi, result.ValidatedRequests[2].TimePeriod);
         Assert.Equal("morning", result.ValidatedRequests[2].RawTimePeriod);
-        Assert.Equal(WeeklyMassDay.Minggu, result.ValidatedRequests[2].WeeklyDay);
+        Assert.Equal(DayOfWeek.Sunday, result.ValidatedRequests[2].DayOfWeek);
         Assert.Equal(new DateOnly(2026, 6, 7), result.ValidatedRequests[2].SpecificDate);
         Assert.Equal("Prioritas Minggu pagi 7 Juni", result.ValidatedRequests[2].Notes);
 
@@ -657,7 +662,7 @@ public sealed class SchedulerExcelTests : IDisposable
 
             reqWs.Cell(4, 2).Value = "include";
             reqWs.Cell(4, 3).Value = "harian";
-            reqWs.Cell(4, 5).Value = TimeSpan.FromHours(6); // Exact 06:00 as Excel TimeSpan
+            reqWs.Cell(4, 6).Value = TimeSpan.FromHours(6); // Exact 06:00 as Excel TimeSpan
             reqWs.Cell(4, 12).Value = 5;
             reqWs.Cell(4, 13).Value = "Budi pilih 06:00";
 
@@ -714,7 +719,7 @@ public sealed class SchedulerExcelTests : IDisposable
             // Primary auto-populated row 2: Maria prefers exact Daily Mass 06:00
             reqWs.Cell(2, 2).Value = "include";
             reqWs.Cell(2, 3).Value = "harian";
-            reqWs.Cell(2, 5).Value = "06:00";
+            reqWs.Cell(2, 6).Value = "06:00";
             reqWs.Cell(2, 12).Value = 8;
             reqWs.Cell(2, 13).Value = "Permintaan #1: Harian 06:00";
 
@@ -722,15 +727,15 @@ public sealed class SchedulerExcelTests : IDisposable
             reqWs.Cell(202, 1).Value = "Maria";
             reqWs.Cell(202, 2).Value = "exclude";
             reqWs.Cell(202, 3).Value = "mingguan";
-            reqWs.Cell(202, 5).Value = "18:30";
+            reqWs.Cell(202, 6).Value = "18:30";
             reqWs.Cell(202, 13).Value = "Permintaan #2: Tidak bisa Mingguan 18:30";
 
             // Additional row 203: Maria prefers Weekly Mass 16:30
             reqWs.Cell(203, 1).Value = "Maria";
             reqWs.Cell(203, 2).Value = "include";
             reqWs.Cell(203, 3).Value = "mingguan";
-            reqWs.Cell(203, 4).Value = "sore";
-            reqWs.Cell(203, 5).Value = "16:30";
+            reqWs.Cell(203, 5).Value = "sore";
+            reqWs.Cell(203, 6).Value = "16:30";
             reqWs.Cell(203, 12).Value = 6;
             reqWs.Cell(203, 13).Value = "Permintaan #3: Pilih Mingguan 16:30";
 
@@ -757,6 +762,143 @@ public sealed class SchedulerExcelTests : IDisposable
             a.LectorName == "Maria" && a.Slot.Time == "06:00");
         Assert.Contains(result.WeeklyAssignments, a =>
             a.Slot.Time == "16:30" && (a.Lector1Name == "Maria" || a.Lector2Name == "Maria"));
+    }
+
+    [Fact]
+    public async Task SchedulerTemplate_SevenDayDailyAndWeeklyRequests_RoundTripAndScheduleEndToEnd()
+    {
+        string templatePath = Path.Combine(_tempDir, "Scheduler_SevenDay_DayOfWeek.xlsx");
+        await _templateGenerator.GenerateTemplateAsync(templatePath);
+
+        using (var wb = new XLWorkbook(templatePath))
+        {
+            IXLWorksheet examplesWs = wb.Worksheet(ExcelSchedulerTemplateGenerator.ExamplesSheetName);
+            string examplesText = string.Join("\n", examplesWs.CellsUsed().Select(c => c.GetFormattedString()));
+            Assert.Contains("Senin", examplesText, StringComparison.Ordinal);
+            Assert.Contains("Kamis", examplesText, StringComparison.Ordinal);
+            Assert.Contains("Sabtu", examplesText, StringComparison.Ordinal);
+            Assert.Contains("Minggu", examplesText, StringComparison.Ordinal);
+            Assert.DoesNotContain("Wilayah", examplesText, StringComparison.OrdinalIgnoreCase);
+
+            IXLWorksheet lectorsWs = wb.Worksheet(ExcelSchedulerTemplateGenerator.LectorsSheetName);
+            SetLectorRow(lectorsWs, 2, "Maria", "Ya", "Tidak", harianKapanSaja: "Ya", mingguanKapanSaja: "Ya", hasSpecific: "Ya");
+            SetLectorRow(lectorsWs, 3, "Andi", "Ya", "Tidak", harianKapanSaja: "Ya", mingguanKapanSaja: "Ya", hasSpecific: "Ya");
+            SetLectorRow(lectorsWs, 4, "Budi", "Ya", "Tidak", harianKapanSaja: "Ya", mingguanKapanSaja: "Ya", hasSpecific: "Tidak");
+
+            IXLWorksheet reqWs = wb.Worksheet(ExcelSchedulerTemplateGenerator.SpecificRequestsSheetName);
+            // Primary row 2: Maria excludes Monday Daily Mass
+            reqWs.Cell(2, 2).Value = "exclude";
+            reqWs.Cell(2, 3).Value = "harian";
+            reqWs.Cell(2, 4).Value = "Senin";
+            reqWs.Cell(2, 12).Value = "normal";
+
+            // Additional row 202: Maria excludes Thursday Daily Mass
+            reqWs.Cell(202, 1).Value = "Maria";
+            reqWs.Cell(202, 2).Value = "exclude";
+            reqWs.Cell(202, 3).Value = "harian";
+            reqWs.Cell(202, 4).Value = "Kamis";
+
+            // Primary row 3: Andi excludes Saturday Weekly Mass
+            reqWs.Cell(3, 2).Value = "exclude";
+            reqWs.Cell(3, 3).Value = "mingguan";
+            reqWs.Cell(3, 4).Value = "Sabtu";
+
+            // Additional row 203: Andi prefers Sunday Weekly Mass
+            reqWs.Cell(203, 1).Value = "Andi";
+            reqWs.Cell(203, 2).Value = "include";
+            reqWs.Cell(203, 3).Value = "mingguan";
+            reqWs.Cell(203, 4).Value = "Minggu";
+            reqWs.Cell(203, 12).Value = "high";
+
+            wb.Save();
+        }
+
+        ScheduleInputBatch batch = await _inputReader.ReadAsync(templatePath);
+        Assert.Empty(batch.HeaderErrors);
+        Assert.Equal(4, batch.RequestRows.Count);
+
+        ScheduleGenerationResult result = _scheduleGenerator.Generate(
+            batch,
+            ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 1));
+
+        Assert.True(result.IsValid, string.Join("; ", result.ValidationErrors.Select(e => e.FormattedMessage)));
+        Assert.DoesNotContain(result.DailyAssignments, a => a.LectorName == "Maria" && a.Slot.DayOfWeek == DayOfWeek.Monday);
+        Assert.DoesNotContain(result.DailyAssignments, a => a.LectorName == "Maria" && a.Slot.DayOfWeek == DayOfWeek.Thursday);
+        Assert.DoesNotContain(result.WeeklyAssignments, a => a.Slot.DayOfWeek == DayOfWeek.Saturday && (a.Lector1Name == "Andi" || a.Lector2Name == "Andi"));
+        Assert.Contains(result.WeeklyAssignments, a => a.Slot.DayOfWeek == DayOfWeek.Sunday && (a.Lector1Name == "Andi" || a.Lector2Name == "Andi"));
+    }
+
+    [Fact]
+    public async Task SchedulerInputReader_LegacyWeeklyDayWorkbook_MapsToDayOfWeekAndRejectsConflicts()
+    {
+        string legacyPath = Path.Combine(_tempDir, "Legacy_WeeklyDay_Workbook.xlsx");
+        using (var wb = new XLWorkbook())
+        {
+            IXLWorksheet lectorsWs = wb.Worksheets.Add("Lectors");
+            lectorsWs.Cell(1, 1).Value = "name";
+            lectorsWs.Cell(1, 2).Value = "attended_monthly_meeting";
+            lectorsWs.Cell(1, 3).Value = "excused_monthly_meeting";
+            lectorsWs.Cell(2, 1).Value = "Maria";
+            lectorsWs.Cell(2, 2).Value = "Ya";
+            lectorsWs.Cell(2, 3).Value = "Tidak";
+            lectorsWs.Cell(3, 1).Value = "Andi";
+            lectorsWs.Cell(3, 2).Value = "Ya";
+            lectorsWs.Cell(3, 3).Value = "Tidak";
+            lectorsWs.Cell(4, 1).Value = "Budi";
+            lectorsWs.Cell(4, 2).Value = "Ya";
+            lectorsWs.Cell(4, 3).Value = "Tidak";
+
+            IXLWorksheet reqWs = wb.Worksheets.Add("Specific Requests");
+            reqWs.Cell(1, 1).Value = "lector_name";
+            reqWs.Cell(1, 2).Value = "request_mode";
+            reqWs.Cell(1, 3).Value = "mass_type";
+            reqWs.Cell(1, 4).Value = "weekly_day";
+
+            reqWs.Cell(2, 1).Value = "Maria";
+            reqWs.Cell(2, 2).Value = "exclude";
+            reqWs.Cell(2, 3).Value = "mingguan";
+            reqWs.Cell(2, 4).Value = "Sabtu";
+
+            reqWs.Cell(3, 1).Value = "Maria";
+            reqWs.Cell(3, 2).Value = "include";
+            reqWs.Cell(3, 3).Value = "mingguan";
+            reqWs.Cell(3, 4).Value = "Minggu";
+
+            wb.SaveAs(legacyPath);
+        }
+
+        ScheduleInputBatch batch = await _inputReader.ReadAsync(legacyPath);
+        Assert.Empty(batch.HeaderErrors);
+        Assert.Equal(2, batch.RequestRows.Count);
+        Assert.Equal("Sabtu", batch.RequestRows[0].WeeklyDay);
+
+        ScheduleGenerationResult result = _scheduleGenerator.Generate(
+            batch,
+            ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 1));
+
+        Assert.True(result.IsValid, string.Join("; ", result.ValidationErrors.Select(e => e.FormattedMessage)));
+        Assert.Equal(DayOfWeek.Saturday, result.ValidatedRequests[0].DayOfWeek);
+        Assert.Equal(DayOfWeek.Sunday, result.ValidatedRequests[1].DayOfWeek);
+        Assert.DoesNotContain(result.WeeklyAssignments, a =>
+            a.Slot.DayOfWeek == DayOfWeek.Saturday && (a.Lector1Name == "Maria" || a.Lector2Name == "Maria"));
+
+        // Now add a conflicting day_of_week column alongside weekly_day
+        string conflictPath = Path.Combine(_tempDir, "Conflict_DayOfWeek_WeeklyDay.xlsx");
+        using (var wb = new XLWorkbook(legacyPath))
+        {
+            IXLWorksheet reqWs = wb.Worksheet("Specific Requests");
+            reqWs.Cell(1, 5).Value = "day_of_week";
+            reqWs.Cell(2, 5).Value = "Minggu"; // conflicts with weekly_day = Sabtu
+            reqWs.Cell(3, 5).Value = "Minggu"; // agrees with weekly_day = Minggu
+            wb.SaveAs(conflictPath);
+        }
+
+        ScheduleInputBatch conflictBatch = await _inputReader.ReadAsync(conflictPath);
+        ScheduleValidationResult conflictValidation = new LectorTools.Core.Validators.ScheduleInputValidator().Validate(conflictBatch);
+        Assert.False(conflictValidation.IsValid);
+        ScheduleValidationError err = Assert.Single(conflictValidation.Errors);
+        Assert.Equal(2, err.SourceRowNumber);
+        Assert.Equal("day_of_week", err.FieldName);
     }
 
     private static void SetLectorRow(
