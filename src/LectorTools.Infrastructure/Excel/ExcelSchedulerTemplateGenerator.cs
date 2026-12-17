@@ -273,13 +273,27 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
             DropdownErrorMessage: "Pilih 'harian' atau 'mingguan', atau kosongkan."),
         new(
             SpecificRequestsSheetName,
+            "day_of_week",
+            ColumnTier.Optional,
+            "Opsional",
+            "day_of_week (Opsional — Hari Senin-Minggu)",
+            "Pilih hari dalam seminggu (Senin s.d. Minggu). Berlaku untuk Misa Harian (Senin-Sabtu pagi) maupun Mingguan (Sabtu sore & Minggu). Kosongkan jika berlaku semua hari.",
+            "Dropdown: Senin, Selasa, Rabu, Kamis, Jumat, Sabtu, Minggu (tidak peka huruf besar/kecil), atau kosong.",
+            "Misa Harian hanya ada pada Senin-Jumat (05:30, 06:00, 17:30) dan Sabtu pagi (05:30, 06:00). Misa Mingguan hanya ada pada Sabtu sore (16:30, 18:30) dan Minggu (07:00, 09:00, 16:30, 18:30). Kombinasi tanpa slot akan ditolak.",
+            "Senin",
+            14.0,
+            DropdownListFormula: "\"Senin,Selasa,Rabu,Kamis,Jumat,Sabtu,Minggu\"",
+            DropdownErrorTitle: "Hari Tidak Valid",
+            DropdownErrorMessage: "Pilih hari dari daftar: Senin, Selasa, Rabu, Kamis, Jumat, Sabtu, atau Minggu (atau kosongkan)."),
+        new(
+            SpecificRequestsSheetName,
             "time_period",
             ColumnTier.Optional,
             "Opsional",
             "time_period (Opsional)",
             "Pilih periode waktu: 'pagi' atau 'sore'. Kosongkan jika berlaku untuk semua jam atau gunakan kolom 'time' untuk jam pasti.",
             "Dropdown: pagi / sore (juga menerima 'morning'), atau kosong.",
-            "Harian: pagi = 05:30, 06:00 | sore = 17:30 (bukan 16:30). Mingguan: pagi = 07:00, 09:00 | sore = 16:30, 18:30.",
+            "Harian: pagi = 05:30, 06:00 | sore = 17:30 (bukan 16:30; Sabtu Harian hanya pagi). Mingguan: pagi = 07:00, 09:00 (Minggu saja) | sore = 16:30, 18:30.",
             "pagi",
             14.0,
             DropdownListFormula: "\"pagi,sore\"",
@@ -293,23 +307,9 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
             "time (Opsional — Jam Pasti HH:mm)",
             "Masukkan jam Misa pasti berformat 24-jam HH:mm (misal: 05:30, 06:00, 17:30 untuk Harian; 07:00, 09:00, 16:30, 18:30 untuk Mingguan). Kosongkan jika tidak membatasi jam pasti.",
             "Format 24-jam HH:mm (contoh: 06:00, 16:30, 18:30), atau kosong.",
-            "Mencocokkan hanya jam Misa tersebut. Jika diisi bersama 'time_period', jam harus cocok dengan periode & jenis Misa (catatan: Misa Harian sore adalah 17:30, bukan 16:30).",
+            "Mencocokkan hanya jam Misa tersebut. Jika diisi bersama 'time_period' atau 'day_of_week', jam harus cocok dengan jadwal Misa (catatan: Misa Harian sore adalah 17:30, bukan 16:30).",
             "06:00",
             12.0),
-        new(
-            SpecificRequestsSheetName,
-            "weekly_day",
-            ColumnTier.Optional,
-            "Opsional",
-            "weekly_day (Opsional — Mingguan)",
-            "Pilih hari Misa Mingguan: 'Sabtu' atau 'Minggu'. Hanya berlaku untuk Misa Mingguan ('mingguan').",
-            "Dropdown: Sabtu / Minggu, atau kosong.",
-            "Tidak boleh digunakan bersamaan dengan mass_type = 'harian'.",
-            "Minggu",
-            14.0,
-            DropdownListFormula: "\"Sabtu,Minggu\"",
-            DropdownErrorTitle: "Hari Mingguan Tidak Valid",
-            DropdownErrorMessage: "Pilih 'Sabtu' atau 'Minggu', atau kosongkan."),
         new(
             SpecificRequestsSheetName,
             "specific_date",
@@ -357,34 +357,43 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
             "week_start",
             ColumnTier.Optional,
             "Opsional",
-            "week_start (Opsional — Minggu Awal)",
-            "Minggu siklus awal (angka 1, 2, 3, dst., inklusif).",
-            "Bilangan bulat >= 1, atau kosong.",
+            "week_start (Opsional — Minggu Awal 1-5)",
+            "Minggu siklus awal (pilih 1-5, inklusif).",
+            "Dropdown: 1-5 (atau bilangan bulat >= 1), atau kosong.",
             "Mencocokkan slot dengan nomor minggu >= week_start. Harus <= week_end jika keduanya diisi.",
             "1",
-            13.0),
+            13.0,
+            DropdownListFormula: "\"1,2,3,4,5\"",
+            DropdownErrorTitle: "Minggu Awal Tidak Valid",
+            DropdownErrorMessage: "Pilih angka 1-5 (atau bilangan bulat >= 1), atau kosongkan."),
         new(
             SpecificRequestsSheetName,
             "week_end",
             ColumnTier.Optional,
             "Opsional",
-            "week_end (Opsional — Minggu Akhir)",
-            "Minggu siklus akhir (angka 1, 2, 3, dst., inklusif).",
-            "Bilangan bulat >= 1, atau kosong.",
+            "week_end (Opsional — Minggu Akhir 1-5)",
+            "Minggu siklus akhir (pilih 1-5, inklusif).",
+            "Dropdown: 1-5 (atau bilangan bulat >= 1), atau kosong.",
             "Mencocokkan slot dengan nomor minggu <= week_end. Harus >= week_start jika keduanya diisi.",
             "2",
-            13.0),
+            13.0,
+            DropdownListFormula: "\"1,2,3,4,5\"",
+            DropdownErrorTitle: "Minggu Akhir Tidak Valid",
+            DropdownErrorMessage: "Pilih angka 1-5 (atau bilangan bulat >= 1), atau kosongkan."),
         new(
             SpecificRequestsSheetName,
             "priority",
             ColumnTier.Optional,
             "Opsional",
             "priority (Opsional — Prioritas)",
-            "Bobot prioritas untuk mode 'include' (angka bulat >= 1, default 1 jika kosong). Semakin besar = semakin diprioritaskan.",
-            "Bilangan bulat >= 1, atau kosong (default 1).",
+            "Tingkat prioritas untuk mode 'include': pilih 'normal' (bobot 1) atau 'high' (bobot 3), atau angka bulat >= 1 (default normal).",
+            "Dropdown: normal / high (juga menerima bilangan bulat >= 1), atau kosong (default normal).",
             "Dijumlahkan untuk setiap permintaan 'include' yang cocok pada slot yang memenuhi kesanggupan umum.",
-            "3",
-            12.0),
+            "high",
+            12.0,
+            DropdownListFormula: "\"normal,high\"",
+            DropdownErrorTitle: "Prioritas Tidak Valid",
+            DropdownErrorMessage: "Pilih 'normal' atau 'high' (atau angka bulat >= 1), atau kosongkan."),
         new(
             SpecificRequestsSheetName,
             "notes",
@@ -489,11 +498,10 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
         ws.Column(2).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
         ws.Column(3).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
         ws.Column(4).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-
-        // Exact time column (5): HH:mm
-        ws.Column(5).Style.NumberFormat.Format = "HH:mm";
         ws.Column(5).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
 
+        // Exact time column (6): HH:mm
+        ws.Column(6).Style.NumberFormat.Format = "HH:mm";
         ws.Column(6).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
 
         // Date columns: specific_date (7), date_start (8), date_end (9)
@@ -699,7 +707,7 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
         [
             ["Maria", "Ya", "Tidak", "Ya", "Tidak", "Tidak", "Ya", "Tidak", "Tidak", "Ya", "Hadir: Harian Pagi & Mingguan Pagi + punya beberapa permintaan khusus (baris utama + baris tambahan 202+)"],
             ["Andi", "Ya", "Tidak", "Tidak", "Tidak", "Ya", "Tidak", "Tidak", "Ya", "Ya", "Hadir: Kapan Saja (Harian & Mingguan) + permintaan jam pasti 06:00 & tanggal tertentu"],
-            ["Budi", "Ya", "Tidak", "Ya", "Ya", "Tidak", "Tidak", "Ya", "Tidak", "Ya", "Hadir: Harian Pagi & Sore, Mingguan Sore + hanya memilih Misa Mingguan Sabtu"],
+            ["Budi", "Ya", "Tidak", "Ya", "Ya", "Tidak", "Tidak", "Ya", "Tidak", "Ya", "Hadir: Harian Pagi & Sore, Mingguan Sore + pengecualian Misa Mingguan hari Sabtu"],
             ["Siti", "Tidak", "Ya", "Tidak", "Ya", "Tidak", "Tidak", "Tidak", "Tidak", "Tidak", "Izin rapat: maksimal 1 Harian Sore (Mingguan boleh kosong/Tidak)"],
             ["Dedi", "Tidak", "Tidak", "Tidak", "Tidak", "Tidak", "Tidak", "Tidak", "Tidak", "Tidak", "Tidak hadir tanpa izin: 0 tugas (tidak dijadwalkan)"]
         ];
@@ -724,8 +732,8 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
 
         string[] reqHeaders =
         [
-            "lector_name", "request_mode", "mass_type", "time_period", "time",
-            "weekly_day", "specific_date", "date_start", "date_end",
+            "lector_name", "request_mode", "mass_type", "day_of_week", "time_period",
+            "time", "specific_date", "date_start", "date_end",
             "week_start", "week_end", "priority", "notes"
         ];
         for (int c = 0; c < reqHeaders.Length; c++)
@@ -740,16 +748,18 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
         row++;
         object?[][] sampleRequests =
         [
-            // 1. Saturday Weekly Mass only
-            ["Budi", "include", "mingguan", null, null, "Sabtu", null, null, null, null, null, 3, "Hanya mengutamakan Misa Mingguan hari Sabtu"],
-            // 2. Sunday morning Weekly Mass (Maria #1 - primary row)
-            ["Maria", "include", "mingguan", "pagi", null, "Minggu", null, null, null, null, null, 3, "Permintaan #1: Lebih memilih Misa Minggu pagi"],
-            // 3. Cannot serve during a date range (Maria #2 - additional row 202+, multi-request example)
-            ["Maria", "exclude", null, null, null, null, null, "2026-12-20", "2026-12-27", null, null, 1, "Permintaan #2 (baris 202+): Cuti keluarga ke luar kota"],
-            // 4. Exact 06:00 Daily Mass (Andi #1 - primary row)
-            ["Andi", "include", "harian", null, "06:00", null, null, null, null, null, null, 4, "Permintaan #1: Hanya bisa/mengutamakan Misa Harian jam 06:00"],
-            // 5. Particular date (Andi #2 - additional row 202+, multi-request example)
-            ["Andi", "exclude", "mingguan", null, null, "Sabtu", "2026-12-12", null, null, null, null, 1, "Permintaan #2 (baris 202+): Ada acara kantor pada Sabtu 12 Des"]
+            // 1. Exclude Monday Daily Mass (Maria #1 - primary row)
+            ["Maria", "exclude", "harian", "Senin", null, null, null, null, null, null, null, "normal", "Permintaan #1: Tidak bisa tugas Misa Harian hari Senin"],
+            // 2. Exclude Thursday Daily Mass (Maria #2 - additional row 202+, multi-request example)
+            ["Maria", "exclude", "harian", "Kamis", null, null, null, null, null, null, null, "normal", "Permintaan #2 (baris 202+): Tidak bisa tugas Misa Harian hari Kamis"],
+            // 3. Prefer Sunday morning Weekly Mass (Maria #3 - additional row 202+)
+            ["Maria", "include", "mingguan", "Minggu", "pagi", null, null, null, null, null, null, "high", "Permintaan #3 (baris 202+): Lebih memilih Misa Mingguan hari Minggu pagi"],
+            // 4. Exclude Saturday Weekly Mass (Budi #1 - primary row)
+            ["Budi", "exclude", "mingguan", "Sabtu", null, null, null, null, null, null, null, "normal", "Tidak bisa tugas Misa Mingguan hari Sabtu"],
+            // 5. Exact 06:00 Daily Mass (Andi #1 - primary row)
+            ["Andi", "include", "harian", null, null, "06:00", null, null, null, null, null, "high", "Permintaan #1: Mengutamakan Misa Harian jam pasti 06:00"],
+            // 6. Cannot serve during a date range (Andi #2 - additional row 202+, multi-request example)
+            ["Andi", "exclude", null, null, null, null, null, "2026-12-20", "2026-12-27", null, null, "normal", "Permintaan #2 (baris 202+): Cuti keluarga ke luar kota"]
         ];
 
         foreach (object?[] req in sampleRequests)
@@ -773,7 +783,7 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
             ws,
             columnCount: 13,
             lastRow: row - 1,
-            minWidths: [20.0, 16.0, 14.0, 14.0, 12.0, 14.0, 16.0, 14.0, 14.0, 13.0, 13.0, 12.0, 38.0],
+            minWidths: [20.0, 16.0, 14.0, 14.0, 14.0, 12.0, 16.0, 14.0, 14.0, 13.0, 13.0, 12.0, 42.0],
             maxWidth: 52.0);
     }
 
@@ -798,7 +808,7 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
         [
             "1. Isi tabel 'Lectors' (satu baris per lektor, baris 2-200 untuk auto-populate): nama, status rapat bulanan (attended/excused), kesanggupan umum Misa Harian (pagi/sore/kapan_saja) dan Misa Mingguan (pagi/sore/kapan_saja), serta penanda has_specific_request.",
             "2. Jika lektor memiliki kondisi/permintaan khusus, pilih has_specific_request = Ya di sheet 'Lectors'. Nama lektor tersebut OTOMATIS muncul pada baris sejajar (baris 2-200) di sheet 'Specific Requests' tanpa menggeser baris lektor lain.",
-            "3. Buka sheet 'Specific Requests' dan lengkapi detail permintaan (request_mode, mass_type, time_period atau jam pasti 'time' HH:mm, weekly_day, specific_date, rentang tanggal, notes). Untuk permintaan ke-2, ke-3, dst. bagi lektor yang sama, gunakan bagian 'PERMINTAAN TAMBAHAN' di baris 202-1000 dengan memilih nama dari dropdown.",
+            "3. Buka sheet 'Specific Requests' dan lengkapi detail permintaan (request_mode, mass_type, day_of_week Senin-Minggu, time_period atau jam pasti 'time' HH:mm, specific_date, rentang tanggal, week_start/week_end, priority, notes). Untuk permintaan ke-2, ke-3, dst. bagi lektor yang sama, gunakan bagian 'PERMINTAAN TAMBAHAN' di baris 202-1000 dengan memilih nama dari dropdown.",
             "4. Jangan ubah judul kolom di Baris 1 atau hapus rumus otomatis pada Kolom A (baris 2-200). Jika has_specific_request diubah dari Ya ke Tidak saat detail sudah terisi, nama dan data tetap aman di baris tersebut (tidak bergeser/hilang) dan akan ditandai peringatan saat impor.",
             "5. Simpan file .xlsx, buka Schedule Generator di Lector Tools, klik 'Import Input Workbook (.xlsx)', periksa tab Availability, Specific Requests, dan Validation & Warnings, lalu ekspor jadwal."
         ];
@@ -900,6 +910,7 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
             "• Kapan Saja: Memilih 'harian_kapan_saja = Ya' atau 'mingguan_kapan_saja = Ya' berarti bersedia semua jam untuk jenis Misa tersebut (pemilihan pagi/sore bersamaan tetap sah dan tidak error).",
             "• Tata Letak 2 Bagian di 'Specific Requests': Baris 2-200 sejajar 1-ke-1 dengan 'Lectors' (kapasitas auto-populate hingga 199 lektor). Baris 201 adalah pembatas visual (diabaikan saat impor). Baris 202-1000 memakai dropdown =SpecificRequestLectors untuk permintaan ke-2, ke-3, dst. bagi lektor yang sama.",
             "• Aman Saat Ya -> Tidak & Baris Kosong: Mengubah has_specific_request dari Ya ke Tidak tidak pernah menggeser baris lain; jika detail sudah terisi, nama tetap tampil dan sistem memberi peringatan SpecificRequestFlagMismatch. Jika Ya dipilih namun detail masih kosong, impor tetap berjalan dengan peringatan IncompleteSpecificRequest.",
+            "• Hari ('day_of_week' Senin-Minggu): Berlaku untuk Misa Harian maupun Mingguan (atau tanpa mass_type). Kombinasi mustahil seperti mingguan + Senin-Jumat, harian + Minggu, mingguan + Sabtu + pagi, harian + Sabtu + sore, atau ketidaksesuaian dengan specific_date akan ditolak saat impor. File lama yang masih memakai kolom 'weekly_day' (Sabtu/Minggu) tetap didukung secara otomatis.",
             "• Jam Pasti ('time') vs Periode ('time_period') & Catatan 16:30 vs 17:30: Kolom 'time' mencocokkan jam pasti HH:mm (misal 06:00, 16:30, 18:30). Jika keduanya diisi, jam harus konsisten dengan periode. Catatan penting: Misa Harian sore adalah 17:30 (bukan 16:30); 16:30 adalah Misa Mingguan sore (Sabtu/Minggu). Memasangkan harian + sore + 16:30 akan ditolak dengan pesan error yang jelas.",
             "• Jam Misa Paroki: Harian (1 lektor/slot) = Sen-Jum 05:30, 06:00, 17:30 + Sab 05:30, 06:00 (pagi: 05:30, 06:00 | sore: 17:30). Mingguan (2 lektor berbeda/slot) = Sab 16:30, 18:30 + Min 07:00, 09:00, 16:30, 18:30 (pagi: 07:00, 09:00 | sore: 16:30, 18:30)."
         ];
