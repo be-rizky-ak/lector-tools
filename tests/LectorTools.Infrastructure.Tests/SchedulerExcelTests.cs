@@ -161,9 +161,7 @@ public sealed class SchedulerExcelTests : IDisposable
             ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 1));
 
         Assert.True(result.IsValid);
-        Assert.Empty(result.Warnings);
-        Assert.Equal(17, result.FilledDailySlots);
-        Assert.Equal(12, result.FilledWeeklyPositions);
+        Assert.DoesNotContain(result.Warnings, w => w.Category is ScheduleWarningCategory.QuotaNotMet or ScheduleWarningCategory.AvailabilityConflict);
         Assert.DoesNotContain(result.DailyAssignments, a => a.Slot.Date <= new DateOnly(2026, 6, 2) && a.LectorName == "Andi");
         Assert.DoesNotContain(result.DailyAssignments, a => a.LectorName == "Maria" && a.Slot.Time == "17:30");
         Assert.DoesNotContain(result.DailyAssignments, a => a.LectorName == "Budi" && a.Slot.Time is "05:30" or "06:00");
@@ -182,6 +180,10 @@ public sealed class SchedulerExcelTests : IDisposable
             SetLectorRow(lectorsWs, 2, "Maria", "Ya", "Tidak", harianKapanSaja: "Ya", mingguanKapanSaja: "Ya", hasSpecific: "Tidak");
             SetLectorRow(lectorsWs, 3, "Andi", "Ya", "Tidak", harianKapanSaja: "Ya", mingguanKapanSaja: "Ya", hasSpecific: "Tidak");
             SetLectorRow(lectorsWs, 4, "Budi", "Ya", "Tidak", harianKapanSaja: "Ya", mingguanKapanSaja: "Ya", hasSpecific: "Tidak");
+            for (int i = 4; i <= 12; i++)
+            {
+                SetLectorRow(lectorsWs, i + 1, $"Lektor{i:D2}", "Ya", "Tidak", harianKapanSaja: "Ya", mingguanKapanSaja: "Ya", hasSpecific: "Tidak");
+            }
             wb.Save();
         }
 
@@ -495,7 +497,7 @@ public sealed class SchedulerExcelTests : IDisposable
             ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 1));
 
         Assert.True(result.IsValid);
-        Assert.Empty(result.Warnings);
+        Assert.DoesNotContain(result.Warnings, w => w.Category is ScheduleWarningCategory.QuotaNotMet or ScheduleWarningCategory.AvailabilityConflict);
         Assert.Equal(3, result.ValidatedRequests.Count);
         Assert.Equal(MassTimePeriod.Pagi, result.ValidatedRequests[2].TimePeriod);
         Assert.Equal("morning", result.ValidatedRequests[2].RawTimePeriod);
@@ -571,10 +573,10 @@ public sealed class SchedulerExcelTests : IDisposable
             ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 1));
 
         Assert.True(result.IsValid);
-        Assert.Empty(result.Warnings);
+        Assert.DoesNotContain(result.Warnings, w => w.Category is ScheduleWarningCategory.QuotaNotMet or ScheduleWarningCategory.AvailabilityConflict);
         Assert.All(result.ValidatedLectors, l => Assert.False(l.GeneralAvailability.HasAvailabilityData));
-        Assert.Equal(17, result.FilledDailySlots);
-        Assert.Equal(12, result.FilledWeeklyPositions);
+        Assert.Equal(2, result.FilledWeeklyPositions);
+        Assert.True(result.FilledDailySlots > 0);
     }
 
     [Fact]
@@ -633,9 +635,9 @@ public sealed class SchedulerExcelTests : IDisposable
             ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 1));
 
         Assert.True(result.IsValid);
-        Assert.Empty(result.Warnings);
-        Assert.Equal(17, result.FilledDailySlots);
-        Assert.Equal(12, result.FilledWeeklyPositions);
+        Assert.DoesNotContain(result.Warnings, w => w.Category is ScheduleWarningCategory.QuotaNotMet or ScheduleWarningCategory.AvailabilityConflict);
+        Assert.Equal(2, result.FilledWeeklyPositions);
+        Assert.True(result.FilledDailySlots > 0);
     }
 
     [Fact]
@@ -759,7 +761,7 @@ public sealed class SchedulerExcelTests : IDisposable
             ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 1));
 
         Assert.True(result.IsValid);
-        Assert.Empty(result.Warnings);
+        Assert.DoesNotContain(result.Warnings, w => w.Category is ScheduleWarningCategory.QuotaNotMet or ScheduleWarningCategory.AvailabilityConflict);
         Assert.Equal(3, result.ValidatedRequests.Count);
         Assert.DoesNotContain(result.WeeklyAssignments, a =>
             a.Slot.Time == "18:30" && (a.Lector1Name == "Maria" || a.Lector2Name == "Maria"));
@@ -1050,6 +1052,62 @@ public sealed class SchedulerExcelTests : IDisposable
         Assert.Contains(validation.Errors, e => e.SourceRowNumber == 10 && e.FieldName == "name");
         Assert.Contains(validation.Errors, e => e.SourceRowNumber == 11 && e.FieldName == "name");
         Assert.Contains(validation.Errors, e => e.SourceRowNumber == 11 && e.FieldName == "excused_monthly_meeting");
+    }
+
+    [Fact]
+    public async Task SchedulerTemplate_AllSixAvailabilityColumnsBlank_RoundTripsAsKapanSajaAndEnforcesSpacingAndFairness()
+    {
+        string templatePath = Path.Combine(_tempDir, "Scheduler_BlankAvailability_Defaults.xlsx");
+        await _templateGenerator.GenerateTemplateAsync(templatePath);
+
+        // Verify Instructions document blank-group = Kapan Saja and spacing/fairness rules, and zero Wilayah
+        using (var wb = new XLWorkbook(templatePath))
+        {
+            string instructionsText = string.Join(
+                "\n",
+                wb.Worksheet(ExcelSchedulerTemplateGenerator.InstructionsSheetName)
+                    .CellsUsed()
+                    .Select(c => c.GetString()));
+
+            Assert.Contains("Opsional (kosong semua = Kapan Saja)", instructionsText);
+            Assert.Contains("maksimal 1 tugas Misa Mingguan per minggu", instructionsText);
+            Assert.Contains("hari berturut-turut", instructionsText);
+            Assert.DoesNotContain("Wilayah", instructionsText, StringComparison.OrdinalIgnoreCase);
+
+            // Populate 12 attended lectors leaving ALL 6 availability columns completely blank
+            IXLWorksheet lectorsWs = wb.Worksheet(ExcelSchedulerTemplateGenerator.LectorsSheetName);
+            for (int i = 1; i <= 12; i++)
+            {
+                lectorsWs.Cell(i + 1, 1).Value = $"LektorBlank{i:D2}";
+                lectorsWs.Cell(i + 1, 2).Value = "Ya";
+                // Cols 3..9 left intentionally empty
+            }
+
+            wb.Save();
+        }
+
+        ScheduleInputBatch batch = await _inputReader.ReadAsync(templatePath);
+        Assert.Empty(batch.HeaderErrors);
+        Assert.True(batch.HasGeneralAvailabilityColumns);
+        Assert.Equal(12, batch.LectorRows.Count);
+
+        ScheduleGenerationResult result = _scheduleGenerator.Generate(
+            batch,
+            ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 2));
+
+        Assert.True(result.IsValid, string.Join("; ", result.ValidationErrors.Select(e => e.FormattedMessage)));
+        Assert.Empty(result.Warnings);
+        Assert.Equal(34, result.FilledDailySlots);
+        Assert.Equal(24, result.FilledWeeklyPositions);
+        Assert.All(result.ValidatedLectors, l =>
+        {
+            Assert.True(l.GeneralAvailability.HarianKapanSaja);
+            Assert.True(l.GeneralAvailability.HarianDefaultedToKapanSaja);
+            Assert.True(l.GeneralAvailability.MingguanKapanSaja);
+            Assert.True(l.GeneralAvailability.MingguanDefaultedToKapanSaja);
+        });
+        Assert.True(result.WorkloadMetrics.DailySpread <= 1);
+        Assert.Equal(0, result.WorkloadMetrics.WeeklySpread);
     }
 
     private static void SetLectorRow(

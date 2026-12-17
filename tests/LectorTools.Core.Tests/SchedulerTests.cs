@@ -288,18 +288,22 @@ public sealed class SchedulerTests
     [Fact]
     public void DutyScheduleGenerator_EnforcesEligibilityQuotas_AndDistinctWeeklyLectors()
     {
-        var batch = new ScheduleInputBatch
+        var lectorRows = new List<RawLectorInputRow>
         {
-            LectorRows =
-            [
-                Lector(2, "Maria", "true", "false"),
-                Lector(3, "Andi", "true", "false"),
-                Lector(4, "Budi", "true", "false"),
-                Lector(5, "Rina", "true", "false"),
-                Lector(6, "Siti", "false", "true"),   // Excused: max 1 daily, 0 weekly
-                Lector(7, "Dedi", "false", "false")   // Unexcused: 0 duties
-            ]
+            Lector(2, "Maria", "true", "false"),
+            Lector(3, "Andi", "true", "false"),
+            Lector(4, "Budi", "true", "false"),
+            Lector(5, "Rina", "true", "false")
         };
+        for (int i = 5; i <= 12; i++)
+        {
+            lectorRows.Add(Lector(i + 1, $"Attended{i:D2}", "true", "false"));
+        }
+
+        lectorRows.Add(Lector(14, "Siti", "false", "true"));   // Excused: max 1 daily, 0 weekly
+        lectorRows.Add(Lector(15, "Dedi", "false", "false"));  // Unexcused: 0 duties
+
+        var batch = new ScheduleInputBatch { LectorRows = lectorRows };
 
         var config = ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 1);
         ScheduleGenerationResult result = _generator.Generate(batch, config);
@@ -309,12 +313,12 @@ public sealed class SchedulerTests
         Assert.Equal(17, result.FilledDailySlots);
         Assert.Equal(12, result.FilledWeeklyPositions);
 
-        // Attended lectors get >= 1 daily and >= 1 weekly
+        // Attended lectors get >= 1 daily and exactly 1 weekly (12 lectors for 12 positions, max 1/week)
         foreach (string attendedName in new[] { "Maria", "Andi", "Budi", "Rina" })
         {
             LectorDutySummary summary = result.LectorSummaries.Single(s => s.LectorName == attendedName);
             Assert.True(summary.DailyDuties >= 1);
-            Assert.True(summary.WeeklyDuties >= 1);
+            Assert.Equal(1, summary.WeeklyDuties);
             Assert.True(summary.MeetsMinimumQuotas);
         }
 
@@ -406,7 +410,7 @@ public sealed class SchedulerTests
         ScheduleGenerationResult result = _generator.Generate(batch, config);
 
         Assert.True(result.IsValid);
-        Assert.Empty(result.Warnings);
+        Assert.DoesNotContain(result.Warnings, w => w.Category == ScheduleWarningCategory.QuotaNotMet);
 
         LectorDutySummary maria = result.LectorSummaries.Single(s => s.LectorName == "Maria");
         Assert.True(maria.MeetsMinimumQuotas);
@@ -708,7 +712,7 @@ public sealed class SchedulerTests
         ScheduleGenerationResult result = _generator.Generate(batch, config);
 
         Assert.True(result.IsValid);
-        Assert.Empty(result.Warnings);
+        Assert.DoesNotContain(result.Warnings, w => w.Category == ScheduleWarningCategory.QuotaNotMet);
         Assert.Equal(4, result.ValidatedRequests.Count);
 
         // Hard exclude on pagi: Maria must NEVER be assigned to 05:30, 06:00, 07:00, or 09:00
@@ -882,7 +886,7 @@ public sealed class SchedulerTests
             ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 1));
 
         Assert.True(result.IsValid);
-        Assert.Empty(result.Warnings);
+        Assert.DoesNotContain(result.Warnings, w => w.Category == ScheduleWarningCategory.QuotaNotMet);
 
         // Maria never on Saturday Weekly Mass, and assigned on Sunday Weekly Mass
         Assert.DoesNotContain(result.WeeklyAssignments, a =>
@@ -964,7 +968,7 @@ public sealed class SchedulerTests
             ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 1));
 
         Assert.True(result.IsValid);
-        Assert.Empty(result.Warnings);
+        Assert.DoesNotContain(result.Warnings, w => w.Category == ScheduleWarningCategory.QuotaNotMet);
 
         Assert.DoesNotContain(result.DailyAssignments, a => a.Slot.Date == wednesday && a.LectorName == "Maria");
         Assert.Contains(result.WeeklyAssignments, a => a.Slot.Date == sunday && (a.Lector1Name == "Maria" || a.Lector2Name == "Maria"));
@@ -1135,7 +1139,7 @@ public sealed class SchedulerTests
     }
 
     [Fact]
-    public void Validator_EmptyAvailabilitySelections_RejectsEligibleLectors_AndAllowsExcusedBlankMingguanAndUnexcusedBlankAll()
+    public void Validator_AvailabilityDefaults_BlankGroupsDefaultToKapanSaja_AndExplicitAllTidakOptOutStillRejectsEligibleLectors()
     {
         var batch = new ScheduleInputBatch
         {
@@ -1143,29 +1147,30 @@ public sealed class SchedulerTests
             HasSpecificRequestFlagColumn = true,
             LectorRows =
             [
-                // Row 2: Attended missing BOTH Harian & Mingguan -> error
-                new() { SourceRowNumber = 2, Name = "Attended Empty", AttendedMonthlyMeeting = "Ya", ExcusedMonthlyMeeting = "Tidak" },
-                // Row 3: Attended missing Mingguan only -> error
-                new() { SourceRowNumber = 3, Name = "Attended No Mingguan", AttendedMonthlyMeeting = "Ya", ExcusedMonthlyMeeting = "Tidak", HarianPagi = "Ya" },
-                // Row 4: Attended missing Harian only -> error
-                new() { SourceRowNumber = 4, Name = "Attended No Harian", AttendedMonthlyMeeting = "Ya", ExcusedMonthlyMeeting = "Tidak", MingguanSore = "Ya" },
-                // Row 5: Excused missing Harian -> error
-                new() { SourceRowNumber = 5, Name = "Excused No Harian", AttendedMonthlyMeeting = "Tidak", ExcusedMonthlyMeeting = "Ya" },
-                // Row 6: Excused with Harian only (blank Mingguan) -> VALID
-                new() { SourceRowNumber = 6, Name = "Excused Valid", AttendedMonthlyMeeting = "Tidak", ExcusedMonthlyMeeting = "Ya", HarianSore = "Ya" },
-                // Row 7: Unexcused with all blank -> VALID
-                new() { SourceRowNumber = 7, Name = "Unexcused Valid", AttendedMonthlyMeeting = "Tidak", ExcusedMonthlyMeeting = "Tidak" }
+                // Row 2: Attended with all 6 availability fields blank -> VALID (defaults to harian_kapan_saja & mingguan_kapan_saja)
+                new() { SourceRowNumber = 2, Name = "Attended All Blank", AttendedMonthlyMeeting = "Ya", ExcusedMonthlyMeeting = "Tidak" },
+                // Row 3: Attended with HarianPagi=Ya and Mingguan group all blank -> VALID (HarianPagi only, Mingguan Kapan Saja default)
+                new() { SourceRowNumber = 3, Name = "Attended Blank Mingguan", AttendedMonthlyMeeting = "Ya", ExcusedMonthlyMeeting = "Tidak", HarianPagi = "Ya" },
+                // Row 4: Attended with all 3 Harian explicitly Tidak -> ERROR (explicit opt-out)
+                new() { SourceRowNumber = 4, Name = "Attended Explicit No Harian", AttendedMonthlyMeeting = "Ya", ExcusedMonthlyMeeting = "Tidak", HarianPagi = "Tidak", HarianSore = "Tidak", HarianKapanSaja = "Tidak" },
+                // Row 5: Attended with all 3 Mingguan explicitly Tidak -> ERROR (explicit opt-out)
+                new() { SourceRowNumber = 5, Name = "Attended Explicit No Mingguan", AttendedMonthlyMeeting = "Ya", ExcusedMonthlyMeeting = "Tidak", MingguanPagi = "Tidak", MingguanSore = "Tidak", MingguanKapanSaja = "Tidak" },
+                // Row 6: Excused with all 3 Harian explicitly Tidak -> ERROR (explicit opt-out)
+                new() { SourceRowNumber = 6, Name = "Excused Explicit No Harian", AttendedMonthlyMeeting = "Tidak", ExcusedMonthlyMeeting = "Ya", HarianPagi = "Tidak", HarianSore = "Tidak", HarianKapanSaja = "Tidak" },
+                // Row 7: Excused with all 6 blank -> VALID (Harian defaults to Kapan Saja)
+                new() { SourceRowNumber = 7, Name = "Excused All Blank", AttendedMonthlyMeeting = "Tidak", ExcusedMonthlyMeeting = "Ya" },
+                // Row 8: Unexcused with all explicitly Tidak -> VALID (unexcused gets 0 duties)
+                new() { SourceRowNumber = 8, Name = "Unexcused Explicit No", AttendedMonthlyMeeting = "Tidak", ExcusedMonthlyMeeting = "Tidak", HarianPagi = "Tidak", HarianSore = "Tidak", HarianKapanSaja = "Tidak", MingguanPagi = "Tidak", MingguanSore = "Tidak", MingguanKapanSaja = "Tidak" }
             ]
         };
 
         ScheduleValidationResult result = _validator.Validate(batch);
         Assert.False(result.IsValid);
-        Assert.Equal(4, result.Errors.Count);
-        Assert.Contains(result.Errors, e => e.SourceRowNumber == 2 && e.Message.Contains("Attended Empty"));
-        Assert.Contains(result.Errors, e => e.SourceRowNumber == 3 && e.Message.Contains("Weekly Mass"));
+        Assert.Equal(3, result.Errors.Count);
+        Assert.DoesNotContain(result.Errors, e => e.SourceRowNumber is 2 or 3 or 7 or 8);
         Assert.Contains(result.Errors, e => e.SourceRowNumber == 4 && e.Message.Contains("Daily Mass"));
-        Assert.Contains(result.Errors, e => e.SourceRowNumber == 5 && e.Message.Contains("Excused No Harian"));
-        Assert.DoesNotContain(result.Errors, e => e.SourceRowNumber is 6 or 7);
+        Assert.Contains(result.Errors, e => e.SourceRowNumber == 5 && e.Message.Contains("Weekly Mass"));
+        Assert.Contains(result.Errors, e => e.SourceRowNumber == 6 && e.Message.Contains("Excused Explicit No Harian"));
     }
 
     [Fact]
@@ -1301,7 +1306,7 @@ public sealed class SchedulerTests
             ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 1));
 
         Assert.True(result.IsValid);
-        Assert.Empty(result.Warnings);
+        Assert.DoesNotContain(result.Warnings, w => w.Category is ScheduleWarningCategory.QuotaNotMet or ScheduleWarningCategory.AvailabilityConflict);
         Assert.Equal(3, result.ValidatedLectors.Count);
 
         // Maria NEVER assigned to Harian Sore (17:30) or Mingguan Sore (16:30, 18:30) or excluded 2026-06-01
@@ -1517,7 +1522,7 @@ public sealed class SchedulerTests
             ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 1));
 
         Assert.True(result.IsValid);
-        Assert.Empty(result.Warnings);
+        Assert.DoesNotContain(result.Warnings, w => w.Category is ScheduleWarningCategory.QuotaNotMet or ScheduleWarningCategory.AvailabilityConflict);
         Assert.Equal(3, result.ValidatedRequests.Count);
         Assert.Equal("Cuti kerja", result.ValidatedRequests[0].Notes);
         Assert.Equal("Bisa khusus Rabu 3 Juni sore", result.ValidatedRequests[2].Notes);
@@ -1793,7 +1798,7 @@ public sealed class SchedulerTests
             ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 1));
 
         Assert.True(result.IsValid, string.Join("; ", result.ValidationErrors.Select(e => e.FormattedMessage)));
-        Assert.Empty(result.Warnings);
+        Assert.DoesNotContain(result.Warnings, w => w.Category is ScheduleWarningCategory.QuotaNotMet or ScheduleWarningCategory.AvailabilityConflict);
 
         Assert.DoesNotContain(result.DailyAssignments, a =>
             a.LectorName == "Maria" && a.Slot.DayOfWeek == DayOfWeek.Monday);
@@ -2002,5 +2007,358 @@ public sealed class SchedulerTests
         Assert.Equal(LectorAttendanceEligibility.Unexcused, tono.Eligibility);
         Assert.Equal(0, tono.DailyDuties);
         Assert.Equal(0, tono.WeeklyDuties);
+    }
+
+    // =========================================================================
+    // Follow-Up Phase 7: Duty Spacing, Weekly Max-1, Fair Distribution & Availability Defaults
+    // =========================================================================
+
+    [Fact]
+    public void Solver_WeeklyMass_EnforcesMaxOnePerLectorPerWeek_AndDistinctPairsAcrossSatAndSun()
+    {
+        // 14 attended lectors across 3 weeks (36 Weekly positions = 12/week)
+        List<RawLectorInputRow> lectors = Enumerable.Range(1, 14)
+            .Select(i => Lector(i + 1, $"Lektor{i:D2}", "Ya", "Tidak"))
+            .ToList();
+
+        var batch = new ScheduleInputBatch { LectorRows = lectors };
+        ScheduleGenerationResult result = _generator.Generate(
+            batch,
+            ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 3));
+
+        Assert.True(result.IsValid);
+        Assert.Empty(result.Warnings);
+        Assert.Equal(36, result.FilledWeeklyPositions);
+
+        // Every Weekly slot has 2 distinct lectors
+        Assert.All(result.WeeklyAssignments, w =>
+        {
+            Assert.NotNull(w.Lector1Id);
+            Assert.NotNull(w.Lector2Id);
+            Assert.NotEqual(w.Lector1Id, w.Lector2Id);
+        });
+
+        // No lector receives more than 1 Weekly Mass per weekend (Saturday + Sunday combined)
+        foreach (IGrouping<DateOnly, WeeklyScheduleAssignment> weekend in result.WeeklyAssignments
+            .GroupBy(w => w.Slot.DayOfWeek == DayOfWeek.Saturday ? w.Slot.Date.AddDays(1) : w.Slot.Date))
+        {
+            List<int> assignedInWeekend = weekend
+                .SelectMany(w => new[] { w.Lector1Id!.Value, w.Lector2Id!.Value })
+                .ToList();
+            Assert.Equal(12, assignedInWeekend.Count);
+            Assert.Equal(12, assignedInWeekend.Distinct().Count());
+        }
+
+        // Different weeks ARE allowed (each of the 14 lectors gets 2 or 3 Weekly duties over 3 weeks)
+        Assert.All(result.LectorSummaries, s => Assert.InRange(s.WeeklyDuties, 2, 3));
+        Assert.True(result.WorkloadMetrics.WeeklySpread <= 1);
+    }
+
+    [Fact]
+    public void Solver_WeeklyMass_SaturdayAndSundaySameWeekBlocked_EvenWithHighPriorityIncludes_AndCalendarMonthStartingSunday()
+    {
+        // November 2026 starts on Sunday 2026-11-01; Sat 2026-11-07 and Sun 2026-11-08 are the SAME liturgical weekend.
+        List<RawLectorInputRow> lectors = Enumerable.Range(1, 12)
+            .Select(i => Lector(i + 1, $"Lektor{i:D2}", "Ya", "Tidak"))
+            .ToList();
+
+        var batch = new ScheduleInputBatch
+        {
+            LectorRows = lectors,
+            RequestRows =
+            [
+                // Lektor01 strongly requests BOTH Saturday 2026-11-07 AND Sunday 2026-11-08 -> must get at most ONE of them
+                Request(2, "Lektor01", "include", priority: "10", massType: "mingguan", specificDate: "2026-11-07"),
+                Request(3, "Lektor01", "include", priority: "10", massType: "mingguan", specificDate: "2026-11-08")
+            ]
+        };
+
+        ScheduleGenerationResult result = _generator.Generate(
+            batch,
+            ScheduleCycleConfig.ForCalendarMonth(2026, 11));
+
+        Assert.True(result.IsValid);
+
+        int nov7And8Count = result.WeeklyAssignments.Count(w =>
+            (w.Slot.Date == new DateOnly(2026, 11, 7) || w.Slot.Date == new DateOnly(2026, 11, 8)) &&
+            (w.Lector1Name == "Lektor01" || w.Lector2Name == "Lektor01"));
+        Assert.Equal(1, nov7And8Count);
+
+        // Verify across every weekend in the month that no lector appears twice
+        foreach (IGrouping<DateOnly, WeeklyScheduleAssignment> weekend in result.WeeklyAssignments
+            .GroupBy(w => w.Slot.DayOfWeek == DayOfWeek.Saturday ? w.Slot.Date.AddDays(1) : w.Slot.Date))
+        {
+            List<int> ids = weekend
+                .SelectMany(w => new[] { w.Lector1Id, w.Lector2Id })
+                .Where(id => id.HasValue)
+                .Select(id => id!.Value)
+                .ToList();
+            Assert.Equal(ids.Count, ids.Distinct().Count());
+        }
+    }
+
+    [Fact]
+    public void Solver_DailyMass_PreventsSameDayAndConsecutiveDayDuties_AndAllowsNonConsecutiveMultiDuty()
+    {
+        // 6 attended lectors over 1 week (17 Daily slots): average = 2.83 Daily duties/lector.
+        // Because Mon-Sat has 6 days, a lector CAN serve up to 3 non-consecutive days (e.g. Mon+Wed+Fri or Tue+Thu+Sat),
+        // so 6 lectors * 3 = 18 >= 17 Daily slots CAN all be filled without ANY same-day or consecutive-day duties!
+        List<RawLectorInputRow> lectors = Enumerable.Range(1, 6)
+            .Select(i => Lector(i + 1, $"DailyLektor{i:D2}", "Ya", "Tidak"))
+            .ToList();
+
+        var batch = new ScheduleInputBatch
+        {
+            LectorRows = lectors,
+            RequestRows =
+            [
+                // DailyLektor01 tries to include BOTH Monday 2026-06-01 and Tuesday 2026-06-02 -> consecutive days must still be blocked!
+                Request(2, "DailyLektor01", "include", priority: "10", massType: "harian", specificDate: "2026-06-01"),
+                Request(3, "DailyLektor01", "include", priority: "10", massType: "harian", specificDate: "2026-06-02")
+            ]
+        };
+
+        ScheduleGenerationResult result = _generator.Generate(
+            batch,
+            ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 1));
+
+        Assert.True(result.IsValid);
+        Assert.Equal(17, result.FilledDailySlots);
+
+        // Check every lector's Daily assignment dates: no same-day (diff=0) and no consecutive-day (diff=1)
+        foreach (IGrouping<int, DailyScheduleAssignment> group in result.DailyAssignments
+            .Where(a => a.LectorId.HasValue)
+            .GroupBy(a => a.LectorId!.Value))
+        {
+            List<DateOnly> dates = group.Select(a => a.Slot.Date).OrderBy(d => d).ToList();
+            for (int i = 1; i < dates.Count; i++)
+            {
+                int dayGap = dates[i].DayNumber - dates[i - 1].DayNumber;
+                Assert.True(dayGap >= 2, $"Lector {group.Key} received Daily duties on {dates[i - 1]:yyyy-MM-dd} and {dates[i]:yyyy-MM-dd} (gap={dayGap}).");
+            }
+        }
+
+        // Multiple non-consecutive Daily assignments in the same week ARE allowed (each lector has 2 or 3)
+        Assert.Contains(result.LectorSummaries, s => s.DailyDuties == 3);
+        Assert.All(result.LectorSummaries, s => Assert.InRange(s.DailyDuties, 2, 3));
+        Assert.True(result.WorkloadMetrics.DailySpread <= 1);
+    }
+
+    [Fact]
+    public void Validator_AndScheduler_AllSixAvailabilityFieldsBlank_DefaultToKapanSajaWithNoErrors()
+    {
+        var lectorRows = Enumerable.Range(1, 12)
+            .Select(i => new RawLectorInputRow
+            {
+                SourceRowNumber = i + 1,
+                Name = $"BlankAvail{i:D2}",
+                AttendedMonthlyMeeting = "Ya",
+                ExcusedMonthlyMeeting = "Tidak"
+                // All 6 availability columns intentionally null/blank
+            })
+            .ToList();
+
+        var batch = new ScheduleInputBatch
+        {
+            HasGeneralAvailabilityColumns = true,
+            HasSpecificRequestFlagColumn = true,
+            LectorRows = lectorRows
+        };
+
+        ScheduleValidationResult validation = _validator.Validate(batch);
+        Assert.True(validation.IsValid);
+        Assert.Empty(validation.Warnings);
+        Assert.All(validation.Lectors, l =>
+        {
+            Assert.True(l.GeneralAvailability.HasAvailabilityData);
+            Assert.True(l.GeneralAvailability.HarianKapanSaja);
+            Assert.True(l.GeneralAvailability.HarianDefaultedToKapanSaja);
+            Assert.True(l.GeneralAvailability.MingguanKapanSaja);
+            Assert.True(l.GeneralAvailability.MingguanDefaultedToKapanSaja);
+            Assert.True(l.GeneralAvailability.IsHarianPagiAvailable);
+            Assert.True(l.GeneralAvailability.IsHarianSoreAvailable);
+            Assert.True(l.GeneralAvailability.IsMingguanPagiAvailable);
+            Assert.True(l.GeneralAvailability.IsMingguanSoreAvailable);
+        });
+
+        ScheduleGenerationResult result = _generator.Generate(
+            batch,
+            ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 1));
+
+        Assert.True(result.IsValid);
+        Assert.Empty(result.Warnings);
+        Assert.Equal(17, result.FilledDailySlots);
+        Assert.Equal(12, result.FilledWeeklyPositions);
+    }
+
+    [Fact]
+    public void Validator_IndividualPeriodSelection_AndKapanSajaOverride_AreRespectedAccurately()
+    {
+        var batch = new ScheduleInputBatch
+        {
+            HasGeneralAvailabilityColumns = true,
+            LectorRows =
+            [
+                // Row 2: Individual period only (harian_pagi = Ya, rest of Harian blank; Mingguan all blank -> default Kapan Saja)
+                new() { SourceRowNumber = 2, Name = "PagiOnly", AttendedMonthlyMeeting = "Ya", HarianPagi = "Ya" },
+                // Row 3: kapan_saja = Ya overrides explicit Tidak on individual periods
+                new()
+                {
+                    SourceRowNumber = 3,
+                    Name = "KapanSajaOverride",
+                    AttendedMonthlyMeeting = "Ya",
+                    HarianPagi = "Tidak",
+                    HarianSore = "Tidak",
+                    HarianKapanSaja = "Ya",
+                    MingguanPagi = "Tidak",
+                    MingguanSore = "Tidak",
+                    MingguanKapanSaja = "Ya"
+                }
+            ]
+        };
+
+        ScheduleValidationResult validation = _validator.Validate(batch);
+        Assert.True(validation.IsValid);
+
+        LectorProfile pagiOnly = validation.Lectors.Single(l => l.Name == "PagiOnly");
+        Assert.True(pagiOnly.GeneralAvailability.IsHarianPagiAvailable);
+        Assert.False(pagiOnly.GeneralAvailability.IsHarianSoreAvailable);
+        Assert.False(pagiOnly.GeneralAvailability.HarianDefaultedToKapanSaja);
+        Assert.True(pagiOnly.GeneralAvailability.IsMingguanPagiAvailable);
+        Assert.True(pagiOnly.GeneralAvailability.IsMingguanSoreAvailable);
+        Assert.True(pagiOnly.GeneralAvailability.MingguanDefaultedToKapanSaja);
+
+        LectorProfile overrideLector = validation.Lectors.Single(l => l.Name == "KapanSajaOverride");
+        Assert.True(overrideLector.GeneralAvailability.IsHarianPagiAvailable);
+        Assert.True(overrideLector.GeneralAvailability.IsHarianSoreAvailable);
+        Assert.True(overrideLector.GeneralAvailability.IsMingguanPagiAvailable);
+        Assert.True(overrideLector.GeneralAvailability.IsMingguanSoreAvailable);
+    }
+
+    [Fact]
+    public void Solver_FairWorkloadDistribution_BalancesDailyAndWeeklySeparately_AndReportsUnavoidableImbalance()
+    {
+        // Part 1: Unconstrained fair distribution across 16 attended lectors over 4 weeks (68 Daily, 48 Weekly)
+        // Daily: 68 / 16 = 4.25 -> every lector gets 4 or 5 (spread = 1)
+        // Weekly: 48 / 16 = 3.00 -> every lector gets exactly 3 (spread = 0)
+        List<RawLectorInputRow> fairLectors = Enumerable.Range(1, 16)
+            .Select(i => Lector(i + 1, $"FairLektor{i:D2}", "Ya", "Tidak"))
+            .ToList();
+
+        ScheduleGenerationResult fairResult = _generator.Generate(
+            new ScheduleInputBatch { LectorRows = fairLectors },
+            ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 4));
+
+        Assert.True(fairResult.IsValid);
+        Assert.Empty(fairResult.Warnings);
+        Assert.Equal(68, fairResult.FilledDailySlots);
+        Assert.Equal(48, fairResult.FilledWeeklyPositions);
+        Assert.Equal(4, fairResult.WorkloadMetrics.DailyMinDuties);
+        Assert.Equal(5, fairResult.WorkloadMetrics.DailyMaxDuties);
+        Assert.Equal(1, fairResult.WorkloadMetrics.DailySpread);
+        Assert.False(fairResult.WorkloadMetrics.HasDailyImbalance);
+        Assert.Equal(3, fairResult.WorkloadMetrics.WeeklyMinDuties);
+        Assert.Equal(3, fairResult.WorkloadMetrics.WeeklyMaxDuties);
+        Assert.Equal(0, fairResult.WorkloadMetrics.WeeklySpread);
+        Assert.False(fairResult.WorkloadMetrics.HasWeeklyImbalance);
+
+        // Part 2: Unavoidable imbalance — Lektor01 excludes Weeks 1..3 of Weekly Mass (can only serve Week 4 -> max 1 Weekly duty)
+        // while 13 other lectors share the remaining 47 Weekly positions over 4 weeks -> spread > 1 triggers WorkloadImbalance warning!
+        List<RawLectorInputRow> constrainedLectors = Enumerable.Range(1, 14)
+            .Select(i => Lector(i + 1, $"ConstLektor{i:D2}", "Ya", "Tidak"))
+            .ToList();
+        var imbalancedBatch = new ScheduleInputBatch
+        {
+            LectorRows = constrainedLectors,
+            RequestRows =
+            [
+                Request(2, "ConstLektor01", "exclude", massType: "mingguan", weekStart: "1", weekEnd: "3")
+            ]
+        };
+
+        ScheduleGenerationResult imbalancedResult = _generator.Generate(
+            imbalancedBatch,
+            ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 4));
+
+        Assert.True(imbalancedResult.IsValid);
+        Assert.Equal(48, imbalancedResult.FilledWeeklyPositions);
+        Assert.True(imbalancedResult.WorkloadMetrics.HasWeeklyImbalance);
+        Assert.Contains(imbalancedResult.Warnings, w =>
+            w.Category == ScheduleWarningCategory.WorkloadImbalance &&
+            w.Message.Contains("Weekly Mass") &&
+            w.Message.Contains("specific exclusion requests"));
+    }
+
+    [Fact]
+    public void Solver_InfeasibleScenarios_ReportWarningsAndNeverViolateHardRules()
+    {
+        // Only 4 attended lectors for 1 week:
+        // - Weekly Mass needs 12 positions, max 1/lector/week => at most 4 filled, 8 unfilled!
+        // - Daily Mass needs 17 slots, max 3 non-consecutive days/lector => at most 12 filled, 5 unfilled!
+        var batch = new ScheduleInputBatch
+        {
+            LectorRows =
+            [
+                Lector(2, "L1", "Ya", "Tidak"),
+                Lector(3, "L2", "Ya", "Tidak"),
+                Lector(4, "L3", "Ya", "Tidak"),
+                Lector(5, "L4", "Ya", "Tidak")
+            ]
+        };
+
+        ScheduleGenerationResult result = _generator.Generate(
+            batch,
+            ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 1));
+
+        Assert.True(result.IsValid);
+        Assert.Equal(4, result.FilledWeeklyPositions);
+        Assert.Equal(12, result.FilledDailySlots);
+        Assert.Contains(result.Warnings, w => w.Category == ScheduleWarningCategory.InsufficientSlots && w.Message.Contains("max-1 Weekly Mass"));
+        Assert.Contains(result.Warnings, w => w.Category == ScheduleWarningCategory.UnfilledSlot && w.Message.Contains("consecutive-day spacing"));
+        Assert.Contains(result.Warnings, w => w.Category == ScheduleWarningCategory.UnfilledSlot && w.Message.Contains("Weekly Mass"));
+
+        // Hard rules STILL 100% respected despite infeasibility:
+        Assert.All(result.LectorSummaries, s => Assert.Equal(1, s.WeeklyDuties));
+        foreach (IGrouping<int, DailyScheduleAssignment> group in result.DailyAssignments
+            .Where(a => a.LectorId.HasValue)
+            .GroupBy(a => a.LectorId!.Value))
+        {
+            List<DateOnly> dates = group.Select(a => a.Slot.Date).OrderBy(d => d).ToList();
+            for (int i = 1; i < dates.Count; i++)
+            {
+                Assert.True(dates[i].DayNumber - dates[i - 1].DayNumber >= 2);
+            }
+        }
+    }
+
+    [Fact]
+    public void Solver_IsCompletelyDeterministic_ForIdenticalInputs()
+    {
+        List<RawLectorInputRow> lectors = Enumerable.Range(1, 15)
+            .Select(i => Lector(i + 1, $"DetLektor{i:D2}", "Ya", "Tidak"))
+            .ToList();
+        var batch = new ScheduleInputBatch
+        {
+            LectorRows = lectors,
+            RequestRows =
+            [
+                Request(2, "DetLektor01", "include", priority: "3", massType: "mingguan", dayOfWeek: "Minggu", timePeriod: "pagi"),
+                Request(3, "DetLektor02", "exclude", massType: "harian", dayOfWeek: "Senin")
+            ]
+        };
+        ScheduleCycleConfig config = ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 4);
+
+        ScheduleGenerationResult run1 = _generator.Generate(batch, config);
+        ScheduleGenerationResult run2 = _generator.Generate(batch, config);
+
+        Assert.Equal(
+            run1.DailyAssignments.Select(a => (a.Slot.SlotId, a.LectorId)),
+            run2.DailyAssignments.Select(a => (a.Slot.SlotId, a.LectorId)));
+        Assert.Equal(
+            run1.WeeklyAssignments.Select(w => (w.Slot.SlotId, w.Lector1Id, w.Lector2Id)),
+            run2.WeeklyAssignments.Select(w => (w.Slot.SlotId, w.Lector1Id, w.Lector2Id)));
+        Assert.Equal(
+            run1.LectorSummaries.Select(s => (s.LectorId, s.DailyDuties, s.WeeklyDuties)),
+            run2.LectorSummaries.Select(s => (s.LectorId, s.DailyDuties, s.WeeklyDuties)));
     }
 }
