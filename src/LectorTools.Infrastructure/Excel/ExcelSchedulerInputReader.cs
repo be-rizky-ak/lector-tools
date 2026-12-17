@@ -173,17 +173,20 @@ public sealed class ExcelSchedulerInputReader : ISchedulerInputReader
             string? hasSpecificRequest = GetCellString(xlRow, colMap, "has_specific_request", CellValueKind.Boolean)
                 ?? GetCellString(xlRow, colMap, "has_specific_requests", CellValueKind.Boolean);
 
+            // Skip unused template rows where lector_id & name are blank and all boolean columns
+            // are blank or default 'Tidak'/false (prevents false missing-name errors on pre-populated rows 2..200).
+            // Blank-name rows containing non-default values (e.g., 'Ya' or invalid text) are still passed to validation.
             if (string.IsNullOrWhiteSpace(lectorId) &&
                 string.IsNullOrWhiteSpace(name) &&
-                string.IsNullOrWhiteSpace(attended) &&
-                string.IsNullOrWhiteSpace(excused) &&
-                string.IsNullOrWhiteSpace(harianPagi) &&
-                string.IsNullOrWhiteSpace(harianSore) &&
-                string.IsNullOrWhiteSpace(harianKapanSaja) &&
-                string.IsNullOrWhiteSpace(mingguanPagi) &&
-                string.IsNullOrWhiteSpace(mingguanSore) &&
-                string.IsNullOrWhiteSpace(mingguanKapanSaja) &&
-                string.IsNullOrWhiteSpace(hasSpecificRequest))
+                SchedulerValueParser.IsBlankOrFalse(attended) &&
+                SchedulerValueParser.IsBlankOrFalse(excused) &&
+                SchedulerValueParser.IsBlankOrFalse(harianPagi) &&
+                SchedulerValueParser.IsBlankOrFalse(harianSore) &&
+                SchedulerValueParser.IsBlankOrFalse(harianKapanSaja) &&
+                SchedulerValueParser.IsBlankOrFalse(mingguanPagi) &&
+                SchedulerValueParser.IsBlankOrFalse(mingguanSore) &&
+                SchedulerValueParser.IsBlankOrFalse(mingguanKapanSaja) &&
+                SchedulerValueParser.IsBlankOrFalse(hasSpecificRequest))
             {
                 continue;
             }
