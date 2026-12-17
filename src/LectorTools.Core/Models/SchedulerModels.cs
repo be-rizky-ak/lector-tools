@@ -48,13 +48,14 @@ public enum ScheduleCycleMode
 }
 
 /// <summary>
-/// Duty eligibility derived from monthly meeting attendance flags.
+/// Duty eligibility derived from monthly meeting attendance flags and leave status (<c>sedang_cuti</c>).
 /// </summary>
 public enum LectorAttendanceEligibility
 {
     Unexcused = 0,
     Excused = 1,
-    Attended = 2
+    Attended = 2,
+    OnLeave = 3
 }
 
 /// <summary>
@@ -126,6 +127,7 @@ public sealed class RawLectorInputRow
     public string? Name { get; init; }
     public string? AttendedMonthlyMeeting { get; init; }
     public string? ExcusedMonthlyMeeting { get; init; }
+    public string? SedangCuti { get; init; }
     public string? HarianPagi { get; init; }
     public string? HarianSore { get; init; }
     public string? HarianKapanSaja { get; init; }
@@ -341,12 +343,15 @@ public sealed class LectorGeneralAvailability
 /// </summary>
 public sealed class LectorProfile
 {
+    public const string IneligibleAvailabilityDisplay = "Tidak Eligible";
+
     public required int LectorId { get; init; }
     public required int SourceRowNumber { get; init; }
     public required string Name { get; init; }
     public required string NormalizedName { get; init; }
     public required bool AttendedMonthlyMeeting { get; init; }
     public required bool ExcusedMonthlyMeeting { get; init; }
+    public bool SedangCuti { get; init; }
     public required LectorAttendanceEligibility Eligibility { get; init; }
     public required int MinHarian { get; init; }
     public int? MaxHarian { get; init; }
@@ -354,6 +359,50 @@ public sealed class LectorProfile
     public int? MaxMingguan { get; init; }
     public LectorGeneralAvailability GeneralAvailability { get; init; } = LectorGeneralAvailability.Unrestricted;
     public bool HasSpecificRequest { get; init; }
+
+    /// <summary>
+    /// True when the lector is ineligible for any duty (unexcused TB absentee or on leave via sedang_cuti = Ya).
+    /// </summary>
+    public bool IsIneligibleForDuty =>
+        SedangCuti || Eligibility is LectorAttendanceEligibility.Unexcused or LectorAttendanceEligibility.OnLeave;
+
+    /// <summary>
+    /// Formats the Daily Mass ('Harian') availability display string for scheduling results.
+    /// Always returns "Tidak Eligible" for unexcused TB absentees and lectors on leave (sedang_cuti = Ya).
+    /// </summary>
+    public string FormatHarianAvailabilityDisplay(MassTimePeriodMapping? periodMapping = null) =>
+        IsIneligibleForDuty
+            ? IneligibleAvailabilityDisplay
+            : GeneralAvailability.FormatHarianSummary(periodMapping);
+
+    /// <summary>
+    /// Formats the Weekly Mass ('Mingguan') availability display string for scheduling results.
+    /// Always returns "Tidak Eligible" for unexcused TB absentees and lectors on leave (sedang_cuti = Ya).
+    /// </summary>
+    public string FormatMingguanAvailabilityDisplay(MassTimePeriodMapping? periodMapping = null) =>
+        IsIneligibleForDuty
+            ? IneligibleAvailabilityDisplay
+            : GeneralAvailability.FormatMingguanSummary(periodMapping);
+
+    /// <summary>
+    /// Formats a clear human-readable eligibility status distinguishing leave (sedang_cuti) from TB attendance.
+    /// </summary>
+    public string FormatEligibilityDisplay() => FormatEligibilityStatus(Eligibility, SedangCuti);
+
+    public static string FormatEligibilityStatus(LectorAttendanceEligibility eligibility, bool sedangCuti = false)
+    {
+        if (sedangCuti || eligibility == LectorAttendanceEligibility.OnLeave)
+        {
+            return "On Leave (Sedang Cuti)";
+        }
+
+        return eligibility switch
+        {
+            LectorAttendanceEligibility.Attended => "Attended",
+            LectorAttendanceEligibility.Excused => "Excused",
+            _ => "Unexcused"
+        };
+    }
 }
 
 /// <summary>
@@ -503,6 +552,7 @@ public sealed class LectorDutySummary
     public required int LectorId { get; init; }
     public required string LectorName { get; init; }
     public required LectorAttendanceEligibility Eligibility { get; init; }
+    public bool SedangCuti { get; init; }
     public required int DailyDuties { get; init; }
     public required int WeeklyDuties { get; init; }
     public int TotalDuties => DailyDuties + WeeklyDuties;
@@ -513,6 +563,11 @@ public sealed class LectorDutySummary
     public required bool MeetsMinimumQuotas { get; init; }
     public required int MatchedIncludePreferences { get; init; }
     public required int TotalPreferenceScore { get; init; }
+
+    public bool IsIneligibleForDuty =>
+        SedangCuti || Eligibility is LectorAttendanceEligibility.Unexcused or LectorAttendanceEligibility.OnLeave;
+
+    public string FormatEligibilityDisplay() => LectorProfile.FormatEligibilityStatus(Eligibility, SedangCuti);
 }
 
 /// <summary>
@@ -563,6 +618,7 @@ public sealed class ScheduleGenerationResult
     public int TotalLectors { get; init; }
     public int AttendedLectorCount { get; init; }
     public int ExcusedLectorCount { get; init; }
+    public int OnLeaveLectorCount { get; init; }
     public int UnexcusedLectorCount { get; init; }
     public int TotalRequestCount { get; init; }
 

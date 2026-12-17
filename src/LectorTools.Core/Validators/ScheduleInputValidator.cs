@@ -161,7 +161,8 @@ public sealed class ScheduleInputValidator : ISchedulerInputValidator
             }
 
             // 3. Validate attended_monthly_meeting (defaults to false / Tidak when blank)
-            if (!SchedulerValueParser.TryParseOptionalBoolean(raw.AttendedMonthlyMeeting, out bool attended))
+            bool attendedParsed = SchedulerValueParser.TryParseOptionalBoolean(raw.AttendedMonthlyMeeting, out bool attended);
+            if (!attendedParsed)
             {
                 errors.Add(new ScheduleValidationError(
                     LectorsSheetName,
@@ -172,7 +173,8 @@ public sealed class ScheduleInputValidator : ISchedulerInputValidator
             }
 
             // 4. Validate excused_monthly_meeting (defaults to false / Tidak when blank)
-            if (!SchedulerValueParser.TryParseOptionalBoolean(raw.ExcusedMonthlyMeeting, out bool excused))
+            bool excusedParsed = SchedulerValueParser.TryParseOptionalBoolean(raw.ExcusedMonthlyMeeting, out bool excused);
+            if (!excusedParsed)
             {
                 errors.Add(new ScheduleValidationError(
                     LectorsSheetName,
@@ -182,18 +184,29 @@ public sealed class ScheduleInputValidator : ISchedulerInputValidator
                 rowValid = false;
             }
 
-            // 5. Reject invalid attendance combination (both true)
-            if (rowValid && attended && excused)
+            // 5. Reject invalid attendance combination (both true, regardless of sedang_cuti)
+            if (attendedParsed && excusedParsed && attended && excused)
             {
                 errors.Add(new ScheduleValidationError(
                     LectorsSheetName,
                     rowNum,
                     "attended_monthly_meeting",
-                    $"Invalid attendance combination for '{displayName}': 'attended_monthly_meeting' and 'excused_monthly_meeting' cannot both be true."));
+                    $"Invalid attendance combination for '{displayName ?? raw.Name ?? $"Row {rowNum}"}': 'attended_monthly_meeting' and 'excused_monthly_meeting' cannot both be true."));
                 rowValid = false;
             }
 
-            // 6. Validate optional has_specific_request flag (defaults to false if blank)
+            // 6. Validate optional sedang_cuti leave status (defaults to false / Tidak when blank)
+            if (!SchedulerValueParser.TryParseOptionalBoolean(raw.SedangCuti, out bool sedangCuti))
+            {
+                errors.Add(new ScheduleValidationError(
+                    LectorsSheetName,
+                    rowNum,
+                    "sedang_cuti",
+                    $"Invalid 'sedang_cuti' value '{raw.SedangCuti}'. Expected Ya/Tidak, Yes/No, true/false, or blank (defaults to Tidak)."));
+                rowValid = false;
+            }
+
+            // 7. Validate optional has_specific_request flag (defaults to false if blank)
             bool hasSpecificRequest = false;
             if (!SchedulerValueParser.TryParseOptionalBoolean(raw.HasSpecificRequest, out hasSpecificRequest))
             {
@@ -260,8 +273,9 @@ public sealed class ScheduleInputValidator : ISchedulerInputValidator
                         MingguanDefaultedToKapanSaja = mingguanAllBlank
                     };
 
-                    // Validate explicit opt-out (all populated fields set to Tidak) for eligible lectors' applicable Mass types
-                    if (rowValid && displayName is not null)
+                    // Validate explicit opt-out (all populated fields set to Tidak) for eligible lectors' applicable Mass types.
+                    // Lectors on leave (sedang_cuti = Ya) are ineligible regardless of TB attendance and are not required to select availability.
+                    if (rowValid && displayName is not null && !sedangCuti)
                     {
                         if (attended)
                         {
@@ -313,7 +327,7 @@ public sealed class ScheduleInputValidator : ISchedulerInputValidator
             if (rowValid && displayName is not null && normalizedName is not null)
             {
                 (LectorAttendanceEligibility eligibility, int minHarian, int? maxHarian, int minMingguan, int? maxMingguan) =
-                    ResolveEligibilityAndQuotas(attended, excused);
+                    ResolveEligibilityAndQuotas(attended, excused, sedangCuti);
 
                 nameToIdMap[normalizedName] = lectorId;
                 lectors.Add(new LectorProfile
@@ -324,6 +338,7 @@ public sealed class ScheduleInputValidator : ISchedulerInputValidator
                     NormalizedName = normalizedName,
                     AttendedMonthlyMeeting = attended,
                     ExcusedMonthlyMeeting = excused,
+                    SedangCuti = sedangCuti,
                     Eligibility = eligibility,
                     MinHarian = minHarian,
                     MaxHarian = maxHarian,
@@ -438,8 +453,14 @@ public sealed class ScheduleInputValidator : ISchedulerInputValidator
     }
 
     private static (LectorAttendanceEligibility Eligibility, int MinHarian, int? MaxHarian, int MinMingguan, int? MaxMingguan)
-        ResolveEligibilityAndQuotas(bool attended, bool excused)
+        ResolveEligibilityAndQuotas(bool attended, bool excused, bool sedangCuti)
     {
+        // Hard leave override: sedang_cuti = Ya always overrides TB attendance/excused status.
+        if (sedangCuti)
+        {
+            return (LectorAttendanceEligibility.OnLeave, 0, 0, 0, 0);
+        }
+
         if (attended)
         {
             return (LectorAttendanceEligibility.Attended, 1, null, 1, null);
