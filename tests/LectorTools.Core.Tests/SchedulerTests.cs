@@ -2361,4 +2361,309 @@ public sealed class SchedulerTests
             run1.LectorSummaries.Select(s => (s.LectorId, s.DailyDuties, s.WeeklyDuties)),
             run2.LectorSummaries.Select(s => (s.LectorId, s.DailyDuties, s.WeeklyDuties)));
     }
+
+    // =========================================================================
+    // sedang_cuti Leave Status, Hard Leave Eligibility & Tidak Eligible Display
+    // =========================================================================
+
+    [Fact]
+    public void SedangCuti_EligibilityMatrix_EnforcesHardLeaveOverride_AndPreservesAllCombinations()
+    {
+        var batch = new ScheduleInputBatch
+        {
+            HasGeneralAvailabilityColumns = true,
+            LectorRows =
+            [
+                // 1. Ya / Tidak / Tidak -> Normal Attended (min 1/1, no max)
+                new RawLectorInputRow { SourceRowNumber = 2, Name = "AttendedNormal", AttendedMonthlyMeeting = "Ya", ExcusedMonthlyMeeting = "Tidak", SedangCuti = "Tidak" },
+                // 2. Ya / blank / blank -> Normal Attended (blank sedang_cuti = Tidak)
+                new RawLectorInputRow { SourceRowNumber = 3, Name = "AttendedBlankCuti", AttendedMonthlyMeeting = "Ya", ExcusedMonthlyMeeting = "", SedangCuti = "   " },
+                // 3. Tidak / Ya / Tidak -> Excused (max 1 Harian, 0 Mingguan)
+                new RawLectorInputRow { SourceRowNumber = 4, Name = "ExcusedNormal", AttendedMonthlyMeeting = "Tidak", ExcusedMonthlyMeeting = "Ya", SedangCuti = "Tidak" },
+                // 4. Tidak / Tidak / Tidak -> Unexcused (0 / 0)
+                new RawLectorInputRow { SourceRowNumber = 5, Name = "UnexcusedNormal", AttendedMonthlyMeeting = "Tidak", ExcusedMonthlyMeeting = "Tidak", SedangCuti = "Tidak" },
+                // 5. Ya / Tidak / Ya -> OnLeave (0 / 0, overrides attended TB, explicit Tidak availability allowed)
+                new RawLectorInputRow
+                {
+                    SourceRowNumber = 6,
+                    Name = "AttendedOnLeave",
+                    AttendedMonthlyMeeting = "Ya",
+                    ExcusedMonthlyMeeting = "Tidak",
+                    SedangCuti = "Ya",
+                    HarianPagi = "Tidak",
+                    HarianSore = "Tidak",
+                    HarianKapanSaja = "Tidak",
+                    MingguanPagi = "Tidak",
+                    MingguanSore = "Tidak",
+                    MingguanKapanSaja = "Tidak"
+                },
+                // 6. Tidak / Ya / Ya -> OnLeave (0 / 0, overrides excused)
+                new RawLectorInputRow { SourceRowNumber = 7, Name = "ExcusedOnLeave", AttendedMonthlyMeeting = "Tidak", ExcusedMonthlyMeeting = "Ya", SedangCuti = "  yEs " },
+                // 7. Tidak / Tidak / Ya -> OnLeave (0 / 0)
+                new RawLectorInputRow { SourceRowNumber = 8, Name = "UnexcusedOnLeave", AttendedMonthlyMeeting = "", ExcusedMonthlyMeeting = "", SedangCuti = "TRUE" }
+            ]
+        };
+
+        ScheduleValidationResult validation = _validator.Validate(batch);
+        Assert.True(validation.IsValid, string.Join("; ", validation.Errors.Select(e => e.FormattedMessage)));
+
+        LectorProfile attendedNormal = validation.Lectors.Single(l => l.Name == "AttendedNormal");
+        Assert.Equal(LectorAttendanceEligibility.Attended, attendedNormal.Eligibility);
+        Assert.False(attendedNormal.SedangCuti);
+        Assert.Equal(1, attendedNormal.MinHarian);
+        Assert.Null(attendedNormal.MaxHarian);
+        Assert.Equal(1, attendedNormal.MinMingguan);
+        Assert.Null(attendedNormal.MaxMingguan);
+
+        LectorProfile attendedBlank = validation.Lectors.Single(l => l.Name == "AttendedBlankCuti");
+        Assert.Equal(LectorAttendanceEligibility.Attended, attendedBlank.Eligibility);
+        Assert.False(attendedBlank.SedangCuti);
+
+        LectorProfile excusedNormal = validation.Lectors.Single(l => l.Name == "ExcusedNormal");
+        Assert.Equal(LectorAttendanceEligibility.Excused, excusedNormal.Eligibility);
+        Assert.False(excusedNormal.SedangCuti);
+        Assert.Equal(0, excusedNormal.MinHarian);
+        Assert.Equal(1, excusedNormal.MaxHarian);
+        Assert.Equal(0, excusedNormal.MinMingguan);
+        Assert.Equal(0, excusedNormal.MaxMingguan);
+
+        LectorProfile unexcusedNormal = validation.Lectors.Single(l => l.Name == "UnexcusedNormal");
+        Assert.Equal(LectorAttendanceEligibility.Unexcused, unexcusedNormal.Eligibility);
+        Assert.Equal(0, unexcusedNormal.MaxHarian);
+        Assert.Equal(0, unexcusedNormal.MaxMingguan);
+
+        foreach (string leaveName in new[] { "AttendedOnLeave", "ExcusedOnLeave", "UnexcusedOnLeave" })
+        {
+            LectorProfile profile = validation.Lectors.Single(l => l.Name == leaveName);
+            Assert.Equal(LectorAttendanceEligibility.OnLeave, profile.Eligibility);
+            Assert.True(profile.SedangCuti);
+            Assert.True(profile.IsIneligibleForDuty);
+            Assert.Equal(0, profile.MinHarian);
+            Assert.Equal(0, profile.MaxHarian);
+            Assert.Equal(0, profile.MinMingguan);
+            Assert.Equal(0, profile.MaxMingguan);
+        }
+    }
+
+    [Fact]
+    public void SedangCuti_InvalidValuesAndAttendedPlusExcused_FailValidation()
+    {
+        var batch = new ScheduleInputBatch
+        {
+            LectorRows =
+            [
+                // Ya / Ya / Ya -> still invalid combination
+                new RawLectorInputRow { SourceRowNumber = 2, Name = "BothTrueOnLeave", AttendedMonthlyMeeting = "Ya", ExcusedMonthlyMeeting = "Ya", SedangCuti = "Ya" },
+                // Ya / Ya / Tidak -> still invalid combination
+                new RawLectorInputRow { SourceRowNumber = 3, Name = "BothTrueNotOnLeave", AttendedMonthlyMeeting = "Ya", ExcusedMonthlyMeeting = "Ya", SedangCuti = "Tidak" },
+                // Invalid non-empty sedang_cuti token
+                new RawLectorInputRow { SourceRowNumber = 4, Name = "InvalidCuti", AttendedMonthlyMeeting = "Ya", ExcusedMonthlyMeeting = "Tidak", SedangCuti = "Cuti 2 minggu" }
+            ]
+        };
+
+        ScheduleValidationResult validation = _validator.Validate(batch);
+        Assert.False(validation.IsValid);
+        Assert.Contains(validation.Errors, e => e.SourceRowNumber == 2 && e.FieldName == "attended_monthly_meeting");
+        Assert.Contains(validation.Errors, e => e.SourceRowNumber == 3 && e.FieldName == "attended_monthly_meeting");
+        Assert.Contains(validation.Errors, e => e.SourceRowNumber == 4 && e.FieldName == "sedang_cuti");
+    }
+
+    [Fact]
+    public void SedangCuti_Normalization_SupportsCaseInsensitiveTrimmedTokens()
+    {
+        var batch = new ScheduleInputBatch
+        {
+            LectorRows =
+            [
+                new RawLectorInputRow { SourceRowNumber = 2, Name = "L1", AttendedMonthlyMeeting = "Ya", SedangCuti = " ya " },
+                new RawLectorInputRow { SourceRowNumber = 3, Name = "L2", AttendedMonthlyMeeting = "Ya", SedangCuti = "YES" },
+                new RawLectorInputRow { SourceRowNumber = 4, Name = "L3", AttendedMonthlyMeeting = "Ya", SedangCuti = " true " },
+                new RawLectorInputRow { SourceRowNumber = 5, Name = "L4", AttendedMonthlyMeeting = "Ya", SedangCuti = " tidak " },
+                new RawLectorInputRow { SourceRowNumber = 6, Name = "L5", AttendedMonthlyMeeting = "Ya", SedangCuti = "NO" },
+                new RawLectorInputRow { SourceRowNumber = 7, Name = "L6", AttendedMonthlyMeeting = "Ya", SedangCuti = "False" },
+                new RawLectorInputRow { SourceRowNumber = 8, Name = "L7", AttendedMonthlyMeeting = "Ya", SedangCuti = null },
+                new RawLectorInputRow { SourceRowNumber = 9, Name = "L8", AttendedMonthlyMeeting = "Ya", SedangCuti = "   " }
+            ]
+        };
+
+        ScheduleValidationResult validation = _validator.Validate(batch);
+        Assert.True(validation.IsValid, string.Join("; ", validation.Errors.Select(e => e.FormattedMessage)));
+
+        foreach (string onLeave in new[] { "L1", "L2", "L3" })
+        {
+            LectorProfile p = validation.Lectors.Single(l => l.Name == onLeave);
+            Assert.True(p.SedangCuti);
+            Assert.Equal(LectorAttendanceEligibility.OnLeave, p.Eligibility);
+        }
+
+        foreach (string active in new[] { "L4", "L5", "L6", "L7", "L8" })
+        {
+            LectorProfile p = validation.Lectors.Single(l => l.Name == active);
+            Assert.False(p.SedangCuti);
+            Assert.Equal(LectorAttendanceEligibility.Attended, p.Eligibility);
+        }
+    }
+
+    [Fact]
+    public void Scheduler_NeverAssignsOnLeaveOrUnexcusedLectors_EvenWithAvailabilityAndIncludeRequests_AndEmitsNoQuotaWarning()
+    {
+        var lectors = new List<RawLectorInputRow>();
+        for (int i = 1; i <= 12; i++)
+        {
+            lectors.Add(new RawLectorInputRow
+            {
+                SourceRowNumber = i + 1,
+                Name = $"Active{i:D2}",
+                AttendedMonthlyMeeting = "Ya",
+                ExcusedMonthlyMeeting = "Tidak",
+                SedangCuti = "Tidak"
+            });
+        }
+
+        // Attended TB + sedang_cuti = Ya, with explicit Kapan Saja availability and high-priority include requests
+        lectors.Add(new RawLectorInputRow
+        {
+            SourceRowNumber = 14,
+            Name = "AttendedCuti",
+            AttendedMonthlyMeeting = "Ya",
+            ExcusedMonthlyMeeting = "Tidak",
+            SedangCuti = "Ya",
+            HarianKapanSaja = "Ya",
+            MingguanKapanSaja = "Ya"
+        });
+
+        // Excused TB + sedang_cuti = Ya
+        lectors.Add(new RawLectorInputRow
+        {
+            SourceRowNumber = 15,
+            Name = "ExcusedCuti",
+            AttendedMonthlyMeeting = "Tidak",
+            ExcusedMonthlyMeeting = "Ya",
+            SedangCuti = "Ya",
+            HarianKapanSaja = "Ya"
+        });
+
+        // Excused TB + sedang_cuti = Tidak (retains max 1 Harian / 0 Mingguan)
+        lectors.Add(new RawLectorInputRow
+        {
+            SourceRowNumber = 16,
+            Name = "ExcusedActive",
+            AttendedMonthlyMeeting = "Tidak",
+            ExcusedMonthlyMeeting = "Ya",
+            SedangCuti = "Tidak",
+            HarianPagi = "Ya"
+        });
+
+        // Unexcused TB + blank sedang_cuti, with explicit availability and include request
+        lectors.Add(new RawLectorInputRow
+        {
+            SourceRowNumber = 17,
+            Name = "UnexcusedWithPrefs",
+            AttendedMonthlyMeeting = "Tidak",
+            ExcusedMonthlyMeeting = "Tidak",
+            SedangCuti = "",
+            HarianKapanSaja = "Ya",
+            MingguanKapanSaja = "Ya"
+        });
+
+        var batch = new ScheduleInputBatch
+        {
+            HasGeneralAvailabilityColumns = true,
+            LectorRows = lectors,
+            RequestRows =
+            [
+                Request(2, "AttendedCuti", "include", priority: "high", massType: "harian"),
+                Request(3, "AttendedCuti", "include", priority: "high", massType: "mingguan"),
+                Request(4, "ExcusedCuti", "include", priority: "high", massType: "harian"),
+                Request(5, "UnexcusedWithPrefs", "include", priority: "high", massType: "harian"),
+                Request(6, "UnexcusedWithPrefs", "include", priority: "high", massType: "mingguan")
+            ]
+        };
+
+        ScheduleGenerationResult result = _generator.Generate(
+            batch,
+            ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 1));
+
+        Assert.True(result.IsValid, string.Join("; ", result.ValidationErrors.Select(e => e.FormattedMessage)));
+        Assert.Equal(12, result.AttendedLectorCount);
+        Assert.Equal(1, result.ExcusedLectorCount);
+        Assert.Equal(2, result.OnLeaveLectorCount);
+        Assert.Equal(1, result.UnexcusedLectorCount);
+
+        // No QuotaNotMet warnings for on-leave or unexcused lectors
+        Assert.DoesNotContain(result.Warnings, w => w.Category == ScheduleWarningCategory.QuotaNotMet);
+
+        // Zero assignments for all on-leave and unexcused lectors
+        foreach (string ineligible in new[] { "AttendedCuti", "ExcusedCuti", "UnexcusedWithPrefs" })
+        {
+            Assert.DoesNotContain(result.DailyAssignments, a => a.LectorName == ineligible);
+            Assert.DoesNotContain(result.WeeklyAssignments, w => w.Lector1Name == ineligible || w.Lector2Name == ineligible);
+            LectorDutySummary summary = result.LectorSummaries.Single(s => s.LectorName == ineligible);
+            Assert.Equal(0, summary.DailyDuties);
+            Assert.Equal(0, summary.WeeklyDuties);
+            Assert.Equal(0, summary.TotalDuties);
+        }
+
+        // ExcusedActive retains max 1 Harian / 0 Mingguan
+        LectorDutySummary excusedSummary = result.LectorSummaries.Single(s => s.LectorName == "ExcusedActive");
+        Assert.Equal(LectorAttendanceEligibility.Excused, excusedSummary.Eligibility);
+        Assert.InRange(excusedSummary.DailyDuties, 0, 1);
+        Assert.Equal(0, excusedSummary.WeeklyDuties);
+
+        // Workload balance pool excludes ineligible lectors (only 12 active attended lectors in Weekly pool)
+        Assert.Equal(12, result.WorkloadMetrics.WeeklyEligibleLectorCount);
+    }
+
+    [Fact]
+    public void AvailabilityDisplayHelpers_ReturnTidakEligibleForUnexcusedAndOnLeave_NeverKapanSaja_AndPreserveEligibleDisplay()
+    {
+        var batch = new ScheduleInputBatch
+        {
+            HasGeneralAvailabilityColumns = true,
+            LectorRows =
+            [
+                // Attended + blank availability => Kapan Saja (Default: ...)
+                new RawLectorInputRow { SourceRowNumber = 2, Name = "AttendedDefault", AttendedMonthlyMeeting = "Ya" },
+                // Excused + Harian Pagi, blank Mingguan => retains existing display
+                new RawLectorInputRow { SourceRowNumber = 3, Name = "ExcusedPagi", ExcusedMonthlyMeeting = "Ya", HarianPagi = "Ya" },
+                // Unexcused + blank availability (would otherwise default to Kapan Saja) => MUST be Tidak Eligible
+                new RawLectorInputRow { SourceRowNumber = 4, Name = "UnexcusedBlank", AttendedMonthlyMeeting = "", ExcusedMonthlyMeeting = "" },
+                // Attended + sedang_cuti = Ya + blank availability => MUST be Tidak Eligible
+                new RawLectorInputRow { SourceRowNumber = 5, Name = "AttendedCutiBlank", AttendedMonthlyMeeting = "Ya", SedangCuti = "Ya" },
+                // Attended + sedang_cuti = Ya + explicit Kapan Saja => MUST still be Tidak Eligible
+                new RawLectorInputRow { SourceRowNumber = 6, Name = "AttendedCutiExplicit", AttendedMonthlyMeeting = "Ya", SedangCuti = "Ya", HarianKapanSaja = "Ya", MingguanKapanSaja = "Ya" },
+                // Excused + sedang_cuti = Ya => MUST be Tidak Eligible
+                new RawLectorInputRow { SourceRowNumber = 7, Name = "ExcusedCuti", ExcusedMonthlyMeeting = "Ya", SedangCuti = "Ya", HarianSore = "Ya" }
+            ]
+        };
+
+        ScheduleValidationResult validation = _validator.Validate(batch);
+        Assert.True(validation.IsValid, string.Join("; ", validation.Errors.Select(e => e.FormattedMessage)));
+
+        LectorProfile attendedDefault = validation.Lectors.Single(l => l.Name == "AttendedDefault");
+        Assert.StartsWith("Kapan Saja (Default:", attendedDefault.FormatHarianAvailabilityDisplay());
+        Assert.StartsWith("Kapan Saja (Default:", attendedDefault.FormatMingguanAvailabilityDisplay());
+        Assert.Equal("Attended", attendedDefault.FormatEligibilityDisplay());
+
+        LectorProfile excusedPagi = validation.Lectors.Single(l => l.Name == "ExcusedPagi");
+        Assert.StartsWith("Pagi (", excusedPagi.FormatHarianAvailabilityDisplay());
+        Assert.StartsWith("Kapan Saja (Default:", excusedPagi.FormatMingguanAvailabilityDisplay());
+        Assert.Equal("Excused", excusedPagi.FormatEligibilityDisplay());
+
+        foreach (string ineligibleName in new[] { "UnexcusedBlank", "AttendedCutiBlank", "AttendedCutiExplicit", "ExcusedCuti" })
+        {
+            LectorProfile p = validation.Lectors.Single(l => l.Name == ineligibleName);
+            string harianDisplay = p.FormatHarianAvailabilityDisplay();
+            string mingguanDisplay = p.FormatMingguanAvailabilityDisplay();
+
+            Assert.Equal("Tidak Eligible", harianDisplay);
+            Assert.Equal("Tidak Eligible", mingguanDisplay);
+            Assert.DoesNotContain("Kapan Saja", harianDisplay, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("Kapan Saja", mingguanDisplay, StringComparison.OrdinalIgnoreCase);
+        }
+
+        Assert.Equal("Unexcused", validation.Lectors.Single(l => l.Name == "UnexcusedBlank").FormatEligibilityDisplay());
+        Assert.Equal("On Leave (Sedang Cuti)", validation.Lectors.Single(l => l.Name == "AttendedCutiBlank").FormatEligibilityDisplay());
+        Assert.Equal("On Leave (Sedang Cuti)", validation.Lectors.Single(l => l.Name == "ExcusedCuti").FormatEligibilityDisplay());
+    }
 }

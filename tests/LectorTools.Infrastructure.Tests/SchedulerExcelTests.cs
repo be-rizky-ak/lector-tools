@@ -62,19 +62,21 @@ public sealed class SchedulerExcelTests : IDisposable
             IXLWorksheet lectorsWs = wb.Worksheet(ExcelSchedulerTemplateGenerator.LectorsSheetName);
             Assert.Equal(
                 [
-                    "name", "attended_monthly_meeting", "excused_monthly_meeting",
+                    "name", "attended_monthly_meeting", "excused_monthly_meeting", "sedang_cuti",
                     "harian_pagi", "harian_sore", "harian_kapan_saja",
                     "mingguan_pagi", "mingguan_sore", "mingguan_kapan_saja",
                     "has_specific_request"
                 ],
-                Enumerable.Range(1, 10).Select(c => lectorsWs.Cell(1, c).GetString()).ToArray());
-            // Template keeps all Lectors data rows blank by default (including attended & excused monthly meeting)
+                Enumerable.Range(1, 11).Select(c => lectorsWs.Cell(1, c).GetString()).ToArray());
+            // Template keeps all Lectors data rows blank by default (including attended, excused, and sedang_cuti)
             Assert.Equal(1, lectorsWs.RangeUsed()!.LastRow().RowNumber());
             Assert.True(lectorsWs.Cell(2, 1).IsEmpty());
             Assert.True(lectorsWs.Cell(2, 2).IsEmpty());
             Assert.True(lectorsWs.Cell(2, 3).IsEmpty());
+            Assert.True(lectorsWs.Cell(2, 4).IsEmpty());
             Assert.True(lectorsWs.Cell(ExcelSchedulerTemplateGenerator.PrimaryAutoLastRow, 2).IsEmpty());
             Assert.True(lectorsWs.Cell(ExcelSchedulerTemplateGenerator.PrimaryAutoLastRow, 3).IsEmpty());
+            Assert.True(lectorsWs.Cell(ExcelSchedulerTemplateGenerator.PrimaryAutoLastRow, 4).IsEmpty());
 
             IXLWorksheet specificReqsWs = wb.Worksheet(ExcelSchedulerTemplateGenerator.SpecificRequestsSheetName);
             Assert.Equal(
@@ -93,7 +95,7 @@ public sealed class SchedulerExcelTests : IDisposable
 
             // Technical ID columns (request_id / lector_id) are omitted from user-facing headers
             Assert.DoesNotContain("request_id", Enumerable.Range(1, 13).Select(c => specificReqsWs.Cell(1, c).GetString()));
-            Assert.DoesNotContain("lector_id", Enumerable.Range(1, 10).Select(c => lectorsWs.Cell(1, c).GetString()));
+            Assert.DoesNotContain("lector_id", Enumerable.Range(1, 11).Select(c => lectorsWs.Cell(1, c).GetString()));
 
             // Domain rule: Never include 'Wilayah' anywhere in template
             foreach (IXLWorksheet ws in wb.Worksheets)
@@ -294,14 +296,14 @@ public sealed class SchedulerExcelTests : IDisposable
             string a2Formula = lookupWs.Cell(2, 1).FormulaA1;
             string a3Formula = lookupWs.Cell(3, 1).FormulaA1;
             string b2Formula = lookupWs.Cell(2, 2).FormulaA1;
-            Assert.Contains("Lectors!J2", a2Formula, StringComparison.Ordinal);
+            Assert.Contains("Lectors!K2", a2Formula, StringComparison.Ordinal);
             Assert.Contains("COUNT($A$2:A2)+1", a3Formula, StringComparison.Ordinal);
             Assert.Contains("INDEX(Lectors!$A$2:$A$1000,MATCH(ROW()-1,$A$2:$A$1000,0))", b2Formula, StringComparison.Ordinal);
             Assert.DoesNotContain("FILTER(", b2Formula, StringComparison.OrdinalIgnoreCase);
 
-            // Verify Lectors dropdowns (cols 2..10 = Ya,Tidak)
+            // Verify Lectors dropdowns (cols 2..11 = Ya,Tidak, including sedang_cuti at col 4)
             IXLWorksheet lectorsWs = wb.Worksheet(ExcelSchedulerTemplateGenerator.LectorsSheetName);
-            for (int col = 2; col <= 10; col++)
+            for (int col = 2; col <= 11; col++)
             {
                 IXLDataValidation dv = lectorsWs.Cell(2, col).GetDataValidation();
                 Assert.Equal(XLAllowedValues.List, dv.AllowedValues);
@@ -315,7 +317,7 @@ public sealed class SchedulerExcelTests : IDisposable
             // Row 2..200 Col A: row-safe auto-population formula + informational prompt
             string reqA2Formula = reqWs.Cell(2, 1).FormulaA1;
             Assert.Contains("Lectors!A2", reqA2Formula, StringComparison.Ordinal);
-            Assert.Contains("Lectors!J2", reqA2Formula, StringComparison.Ordinal);
+            Assert.Contains("Lectors!K2", reqA2Formula, StringComparison.Ordinal);
             Assert.Contains("COUNTA(B2:M2)>0", reqA2Formula, StringComparison.Ordinal);
             IXLDataValidation primaryLectorDv = reqWs.Cell(2, 1).GetDataValidation();
             Assert.Equal(XLAllowedValues.AnyValue, primaryLectorDv.AllowedValues);
@@ -674,8 +676,8 @@ public sealed class SchedulerExcelTests : IDisposable
             reqWs.Cell(4, 13).Value = "Budi pilih 06:00";
 
             // Step 2: Change Maria (row 2, WITH details) and Andi (row 3, WITHOUT details) from Ya -> Tidak
-            lectorsWs.Cell(2, 10).Value = "Tidak";
-            lectorsWs.Cell(3, 10).Value = "Tidak";
+            lectorsWs.Cell(2, 11).Value = "Tidak";
+            lectorsWs.Cell(3, 11).Value = "Tidak";
 
             // Verify row-safe behavior:
             // - Row 2 (Maria): details exist in B2:M2 => Column A PRESERVES "Maria" (no data loss)
@@ -959,22 +961,22 @@ public sealed class SchedulerExcelTests : IDisposable
         using (var wb = new XLWorkbook(templatePath))
         {
             IXLWorksheet lectorsWs = wb.Worksheet(ExcelSchedulerTemplateGenerator.LectorsSheetName);
-            // Row 2: Maria — set only attended to Ya, leave excused blank (treated as Tidak)
+            // Row 2: Maria — set only attended to Ya, leave excused & sedang_cuti blank (treated as Tidak)
             lectorsWs.Cell(2, 1).Value = "Maria";
             lectorsWs.Cell(2, 2).Value = "Ya";
-            lectorsWs.Cell(2, 6).Value = "Ya"; // harian_kapan_saja
-            lectorsWs.Cell(2, 9).Value = "Ya"; // mingguan_kapan_saja
+            lectorsWs.Cell(2, 7).Value = "Ya"; // harian_kapan_saja
+            lectorsWs.Cell(2, 10).Value = "Ya"; // mingguan_kapan_saja
 
-            // Row 3: Andi — Excel native boolean true for attended, blank for excused
+            // Row 3: Andi — Excel native boolean true for attended, blank for excused & sedang_cuti
             lectorsWs.Cell(3, 1).Value = "Andi";
             lectorsWs.Cell(3, 2).Value = true;
-            lectorsWs.Cell(3, 6).Value = "Ya";
-            lectorsWs.Cell(3, 9).Value = "Ya";
+            lectorsWs.Cell(3, 7).Value = "Ya";
+            lectorsWs.Cell(3, 10).Value = "Ya";
 
-            // Row 4: Siti — leave attended blank (treated as Tidak), set mixed-case English Yes on excused
+            // Row 4: Siti — leave attended & sedang_cuti blank (treated as Tidak), set mixed-case English Yes on excused
             lectorsWs.Cell(4, 1).Value = "Siti";
             lectorsWs.Cell(4, 3).Value = "  yEs ";
-            lectorsWs.Cell(4, 4).Value = "Ya"; // harian_pagi
+            lectorsWs.Cell(4, 5).Value = "Ya"; // harian_pagi
 
             // Row 5: Dedi — only enter name, leave both attended and excused blank (treated as Tidak / Tidak)
             lectorsWs.Cell(5, 1).Value = "Dedi";
@@ -1110,12 +1112,166 @@ public sealed class SchedulerExcelTests : IDisposable
         Assert.Equal(0, result.WorkloadMetrics.WeeklySpread);
     }
 
+    [Fact]
+    public async Task SchedulerTemplate_SedangCutiColumn_IsBlankWithDropdown_SyncsFormulas_EnforcesHardLeave_AndSupportsLegacyWorkbooks()
+    {
+        string templatePath = Path.Combine(_tempDir, "Scheduler_SedangCuti.xlsx");
+        await _templateGenerator.GenerateTemplateAsync(templatePath);
+
+        // 1. Verify sedang_cuti column is blank by default with Ya/Tidak dropdown (D2:D1000) and zero Wilayah
+        using (ZipArchive zip = ZipFile.OpenRead(templatePath))
+        {
+            XDocument lectorsXml = XDocument.Load(zip.GetEntry("xl/worksheets/sheet1.xml")!.Open());
+            XNamespace ns = lectorsXml.Root!.Name.Namespace;
+            List<XElement> dataValidations = lectorsXml.Descendants(ns + "dataValidation").ToList();
+
+            XElement cutiDv = Assert.Single(dataValidations, dv => (string?)dv.Attribute("sqref") == "D2:D1000");
+            Assert.Equal("list", (string?)cutiDv.Attribute("type"));
+            Assert.Equal("\"Ya,Tidak\"", cutiDv.Element(ns + "formula1")?.Value);
+            Assert.Equal("1", (string?)cutiDv.Attribute("allowBlank"));
+        }
+
+        // 2. Populate lectors including attended + sedang_cuti = Ya, excused + sedang_cuti = Ya,
+        //    attended + has_specific_request = Ya (col K), and verify live formula evaluation in Specific Requests & _Lookup
+        using (var wb = new XLWorkbook(templatePath))
+        {
+            IXLWorksheet lectorsWs = wb.Worksheet(ExcelSchedulerTemplateGenerator.LectorsSheetName);
+            Assert.Equal("sedang_cuti", lectorsWs.Cell(1, 4).GetString());
+            Assert.True(lectorsWs.Cell(2, 4).IsEmpty());
+
+            // Maria: attended, not on leave, has_specific_request = Ya (Col K)
+            SetLectorRow(lectorsWs, 2, "Maria", "Ya", "", sedangCuti: "", harianKapanSaja: "Ya", mingguanKapanSaja: "Ya", hasSpecific: "Ya");
+            // Andi: attended, sedang_cuti = Ya (must receive 0 duties & Tidak Eligible, even with availability & include request)
+            SetLectorRow(lectorsWs, 3, "Andi", "Ya", "", sedangCuti: "Ya", harianKapanSaja: "Ya", mingguanKapanSaja: "Ya", hasSpecific: "Ya");
+            // Siti: excused, sedang_cuti = true (Excel boolean -> 0 duties & Tidak Eligible)
+            SetLectorRow(lectorsWs, 4, "Siti", "", "Ya", sedangCuti: null, harianPagi: "Ya", hasSpecific: "Tidak");
+            lectorsWs.Cell(4, 4).Value = true;
+            // Budi: attended, sedang_cuti = "  No " (normalized false -> normal eligibility)
+            SetLectorRow(lectorsWs, 5, "Budi", "Ya", "", sedangCuti: "  No ", harianKapanSaja: "Ya", mingguanKapanSaja: "Ya", hasSpecific: "Tidak");
+            // Dedi: unexcused, blank sedang_cuti (0 duties & Tidak Eligible)
+            SetLectorRow(lectorsWs, 6, "Dedi", "", "", sedangCuti: "", hasSpecific: "Tidak");
+
+            // Verify Specific Requests!A{r} auto-population and _Lookup SpecificRequestLectors formulas evaluate accurately with Col K
+            IXLWorksheet reqWs = wb.Worksheet(ExcelSchedulerTemplateGenerator.SpecificRequestsSheetName);
+            Assert.Equal("Maria", reqWs.Cell(2, 1).Value.GetText());
+            Assert.Equal("Andi", reqWs.Cell(3, 1).Value.GetText());
+            Assert.Equal(string.Empty, reqWs.Cell(4, 1).Value.GetText());
+            Assert.Equal(string.Empty, reqWs.Cell(5, 1).Value.GetText());
+
+            IXLWorksheet lookupWs = wb.Worksheet(ExcelSchedulerTemplateGenerator.LookupSheetName);
+            Assert.Equal(1, lookupWs.Cell(2, 1).Value.GetNumber());
+            Assert.Equal(2, lookupWs.Cell(3, 1).Value.GetNumber());
+            Assert.Equal("Maria", lookupWs.Cell(2, 2).Value.GetText());
+            Assert.Equal("Andi", lookupWs.Cell(3, 2).Value.GetText());
+            Assert.Equal(string.Empty, lookupWs.Cell(4, 2).Value.GetText());
+
+            // Fill high-priority include request for Maria and Andi (Andi is on leave so must STILL get 0 duties)
+            reqWs.Cell(2, 2).Value = "include";
+            reqWs.Cell(2, 3).Value = "mingguan";
+            reqWs.Cell(2, 12).Value = "high";
+
+            reqWs.Cell(3, 2).Value = "include";
+            reqWs.Cell(3, 3).Value = "harian";
+            reqWs.Cell(3, 12).Value = "high";
+
+            wb.Save();
+        }
+
+        ScheduleInputBatch batch = await _inputReader.ReadAsync(templatePath);
+        Assert.Empty(batch.HeaderErrors);
+        Assert.Equal(5, batch.LectorRows.Count);
+        Assert.Equal(2, batch.RequestRows.Count);
+
+        ScheduleGenerationResult result = _scheduleGenerator.Generate(
+            batch,
+            ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 1));
+
+        Assert.True(result.IsValid, string.Join("; ", result.ValidationErrors.Select(e => e.FormattedMessage)));
+        Assert.Equal(2, result.AttendedLectorCount); // Maria, Budi
+        Assert.Equal(0, result.ExcusedLectorCount);
+        Assert.Equal(2, result.OnLeaveLectorCount);  // Andi, Siti
+        Assert.Equal(1, result.UnexcusedLectorCount); // Dedi
+
+        LectorDutySummary andiSummary = result.LectorSummaries.Single(s => s.LectorName == "Andi");
+        Assert.Equal(LectorAttendanceEligibility.OnLeave, andiSummary.Eligibility);
+        Assert.True(andiSummary.SedangCuti);
+        Assert.Equal(0, andiSummary.TotalDuties);
+
+        LectorDutySummary sitiSummary = result.LectorSummaries.Single(s => s.LectorName == "Siti");
+        Assert.Equal(LectorAttendanceEligibility.OnLeave, sitiSummary.Eligibility);
+        Assert.Equal(0, sitiSummary.TotalDuties);
+
+        LectorProfile andiProfile = result.ValidatedLectors.Single(l => l.Name == "Andi");
+        Assert.Equal("Tidak Eligible", andiProfile.FormatHarianAvailabilityDisplay());
+        Assert.Equal("Tidak Eligible", andiProfile.FormatMingguanAvailabilityDisplay());
+        Assert.Equal("On Leave (Sedang Cuti)", andiProfile.FormatEligibilityDisplay());
+
+        LectorProfile dediProfile = result.ValidatedLectors.Single(l => l.Name == "Dedi");
+        Assert.Equal("Tidak Eligible", dediProfile.FormatHarianAvailabilityDisplay());
+        Assert.Equal("Tidak Eligible", dediProfile.FormatMingguanAvailabilityDisplay());
+
+        // 3. Blank-name row with sedang_cuti = Ya or invalid value must NOT be skipped and must trigger validation errors
+        string invalidBlankPath = Path.Combine(_tempDir, "BlankName_SedangCuti.xlsx");
+        using (var wb = new XLWorkbook(templatePath))
+        {
+            IXLWorksheet lectorsWs = wb.Worksheet(ExcelSchedulerTemplateGenerator.LectorsSheetName);
+            lectorsWs.Cell(10, 4).Value = "Ya";
+            lectorsWs.Cell(11, 4).Value = "CutiPanjang";
+            wb.SaveAs(invalidBlankPath);
+        }
+
+        ScheduleInputBatch invalidBatch = await _inputReader.ReadAsync(invalidBlankPath);
+        Assert.Equal(7, invalidBatch.LectorRows.Count);
+        ScheduleValidationResult validation = new LectorTools.Core.Validators.ScheduleInputValidator().Validate(invalidBatch);
+        Assert.False(validation.IsValid);
+        Assert.Contains(validation.Errors, e => e.SourceRowNumber == 10 && e.FieldName == "name");
+        Assert.Contains(validation.Errors, e => e.SourceRowNumber == 11 && e.FieldName == "name");
+        Assert.Contains(validation.Errors, e => e.SourceRowNumber == 11 && e.FieldName == "sedang_cuti");
+
+        // 4. Legacy workbook WITHOUT sedang_cuti column remains 100% backward compatible (defaults to false / Tidak)
+        string legacyPath = Path.Combine(_tempDir, "Legacy_Without_SedangCuti.xlsx");
+        using (var wb = new XLWorkbook())
+        {
+            IXLWorksheet lectorsWs = wb.Worksheets.Add("Lectors");
+            lectorsWs.Cell(1, 1).Value = "name";
+            lectorsWs.Cell(1, 2).Value = "attended_monthly_meeting";
+            lectorsWs.Cell(1, 3).Value = "excused_monthly_meeting";
+            lectorsWs.Cell(2, 1).Value = "Maria";
+            lectorsWs.Cell(2, 2).Value = "Ya";
+            lectorsWs.Cell(2, 3).Value = "Tidak";
+            lectorsWs.Cell(3, 1).Value = "Andi";
+            lectorsWs.Cell(3, 2).Value = "Ya";
+            lectorsWs.Cell(3, 3).Value = "Tidak";
+
+            IXLWorksheet reqWs = wb.Worksheets.Add("Requests");
+            reqWs.Cell(1, 1).Value = "lector_name";
+            reqWs.Cell(1, 2).Value = "request_mode";
+            wb.SaveAs(legacyPath);
+        }
+
+        byte[] legacyBytesBefore = await File.ReadAllBytesAsync(legacyPath);
+        ScheduleInputBatch legacyBatch = await _inputReader.ReadAsync(legacyPath);
+        byte[] legacyBytesAfter = await File.ReadAllBytesAsync(legacyPath);
+        Assert.Equal(legacyBytesBefore, legacyBytesAfter);
+        Assert.Empty(legacyBatch.HeaderErrors);
+        Assert.All(legacyBatch.LectorRows, r => Assert.Null(r.SedangCuti));
+
+        ScheduleGenerationResult legacyResult = _scheduleGenerator.Generate(
+            legacyBatch,
+            ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 1));
+        Assert.True(legacyResult.IsValid);
+        Assert.Equal(2, legacyResult.AttendedLectorCount);
+        Assert.Equal(0, legacyResult.OnLeaveLectorCount);
+        Assert.All(legacyResult.ValidatedLectors, l => Assert.False(l.SedangCuti));
+    }
+
     private static void SetLectorRow(
         IXLWorksheet ws,
         int row,
         string name,
         string attended,
         string excused,
+        string? sedangCuti = null,
         string? harianPagi = null,
         string? harianSore = null,
         string? harianKapanSaja = null,
@@ -1127,12 +1283,13 @@ public sealed class SchedulerExcelTests : IDisposable
         ws.Cell(row, 1).Value = name;
         ws.Cell(row, 2).Value = attended;
         ws.Cell(row, 3).Value = excused;
-        if (harianPagi is not null) ws.Cell(row, 4).Value = harianPagi;
-        if (harianSore is not null) ws.Cell(row, 5).Value = harianSore;
-        if (harianKapanSaja is not null) ws.Cell(row, 6).Value = harianKapanSaja;
-        if (mingguanPagi is not null) ws.Cell(row, 7).Value = mingguanPagi;
-        if (mingguanSore is not null) ws.Cell(row, 8).Value = mingguanSore;
-        if (mingguanKapanSaja is not null) ws.Cell(row, 9).Value = mingguanKapanSaja;
-        if (hasSpecific is not null) ws.Cell(row, 10).Value = hasSpecific;
+        if (sedangCuti is not null) ws.Cell(row, 4).Value = sedangCuti;
+        if (harianPagi is not null) ws.Cell(row, 5).Value = harianPagi;
+        if (harianSore is not null) ws.Cell(row, 6).Value = harianSore;
+        if (harianKapanSaja is not null) ws.Cell(row, 7).Value = harianKapanSaja;
+        if (mingguanPagi is not null) ws.Cell(row, 8).Value = mingguanPagi;
+        if (mingguanSore is not null) ws.Cell(row, 9).Value = mingguanSore;
+        if (mingguanKapanSaja is not null) ws.Cell(row, 10).Value = mingguanKapanSaja;
+        if (hasSpecific is not null) ws.Cell(row, 11).Value = hasSpecific;
     }
 }
