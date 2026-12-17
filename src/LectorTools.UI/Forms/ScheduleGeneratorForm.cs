@@ -458,7 +458,7 @@ internal sealed class ScheduleGeneratorForm : Form
             MessageBox.Show(
                 this,
                 $"Scheduler input template saved successfully:\n{saveDialog.FileName}\n\n" +
-                "Fill General Availability on the 'Lectors' sheet, mark has_specific_request = Ya for lectors with individual conditions, and enter them in 'Specific Requests' (keep Row 1 headers intact).",
+                "Fill General Availability on 'Lectors' and mark has_specific_request = Ya to auto-populate 'Specific Requests' rows 2-200 (use rows 202-1000 for 2nd/3rd requests; keep Row 1 headers intact).",
                 "Template Saved",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Information);
@@ -723,9 +723,9 @@ internal sealed class ScheduleGeneratorForm : Form
                 }
 
                 string statusText = isIncomplete
-                    ? "Incomplete (Missing Entry)"
+                    ? "Incomplete (Missing Details)"
                     : isFlagMismatch
-                        ? "Flag Mismatch (Has Entries)"
+                        ? "Flag Mismatch (Preserved Entries)"
                         : lector.HasSpecificRequest
                             ? $"Complete ({specificCount})"
                             : specificCount > 0
@@ -776,6 +776,7 @@ internal sealed class ScheduleGeneratorForm : Form
                     ? req.SpecificDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
                     : "—";
                 string periodText = FormatRequestTimePeriod(req);
+                string exactTimeText = string.IsNullOrWhiteSpace(req.Time) ? "—" : req.Time;
                 string effectiveTimeText = FormatRequestEffectiveTimes(req);
                 string otherFiltersText = FormatRequestOtherFilters(req);
                 string notesText = string.IsNullOrWhiteSpace(req.Notes) ? "—" : req.Notes;
@@ -789,6 +790,7 @@ internal sealed class ScheduleGeneratorForm : Form
                     weeklyDayText,
                     specificDateText,
                     periodText,
+                    exactTimeText,
                     effectiveTimeText,
                     otherFiltersText,
                     notesText);
@@ -1181,21 +1183,23 @@ internal sealed class ScheduleGeneratorForm : Form
         grid.Columns.Add("WeeklyDay", "Weekly Day");
         grid.Columns.Add("SpecificDate", "Specific Date");
         grid.Columns.Add("TimePeriod", "Time Period");
+        grid.Columns.Add("Time", "Time");
         grid.Columns.Add("EffectiveTimes", "Effective Time Window");
         grid.Columns.Add("OtherFilters", "Day / Range / Weeks");
         grid.Columns.Add("Notes", "Notes");
 
         grid.Columns[0].FillWeight = 4;
-        grid.Columns[1].FillWeight = 12;
-        grid.Columns[2].FillWeight = 7;
-        grid.Columns[3].FillWeight = 6;
-        grid.Columns[4].FillWeight = 8;
-        grid.Columns[5].FillWeight = 8;
+        grid.Columns[1].FillWeight = 11;
+        grid.Columns[2].FillWeight = 6;
+        grid.Columns[3].FillWeight = 5;
+        grid.Columns[4].FillWeight = 7;
+        grid.Columns[5].FillWeight = 7;
         grid.Columns[6].FillWeight = 9;
-        grid.Columns[7].FillWeight = 8;
-        grid.Columns[8].FillWeight = 12;
-        grid.Columns[9].FillWeight = 10;
-        grid.Columns[10].FillWeight = 16;
+        grid.Columns[7].FillWeight = 7;
+        grid.Columns[8].FillWeight = 6;
+        grid.Columns[9].FillWeight = 12;
+        grid.Columns[10].FillWeight = 10;
+        grid.Columns[11].FillWeight = 16;
     }
 
     private static string FormatRequestWeeklyDay(LectorRequest req)
