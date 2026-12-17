@@ -102,31 +102,31 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
         new(
             LectorsSheetName,
             "attended_monthly_meeting",
-            ColumnTier.Required,
-            "Default: Tidak",
-            "attended_monthly_meeting (Default: Tidak)",
-            "Default: Tidak (otomatis terisi di baris 2-200; kosong saat impor juga dianggap Tidak). Ubah ke Ya hanya jika hadir rapat bulanan. Tidak boleh keduanya Ya bersama excused_monthly_meeting.",
-            "Dropdown: Ya / Tidak — default Tidak (kosong dianggap Tidak; juga menerima Yes/No, true/false, 1/0).",
-            "Default Tidak (tidak perlu diubah jika tidak hadir). Ya (dengan excused=Tidak) => minimal 1 Misa Harian & 1 Misa Mingguan (tanpa batas atas).",
+            ColumnTier.Optional,
+            "Opsional (kosong = Tidak)",
+            "attended_monthly_meeting (Opsional — kosong = Tidak)",
+            "Opsional (biarkan kosong jika Tidak hadir rapat bulanan; sel kosong otomatis dianggap Tidak saat impor). Pilih Ya hanya jika hadir rapat bulanan. Tidak boleh keduanya Ya bersama excused_monthly_meeting.",
+            "Dropdown: Ya / Tidak (opsional; kosong dianggap Tidak; juga menerima Yes/No, true/false, 1/0).",
+            "Opsional, kosong saat template dibuat dan dianggap Tidak saat impor. Ya (dengan excused kosong/Tidak) => minimal 1 Misa Harian & 1 Misa Mingguan (tanpa batas atas).",
             "Ya",
             24.0,
             DropdownListFormula: "\"Ya,Tidak\"",
             DropdownErrorTitle: "Pilihan Tidak Valid",
-            DropdownErrorMessage: "Pilih 'Ya' atau 'Tidak' (atau Yes/No, true/false)."),
+            DropdownErrorMessage: "Pilih 'Ya' atau 'Tidak', atau biarkan kosong (dianggap Tidak)."),
         new(
             LectorsSheetName,
             "excused_monthly_meeting",
-            ColumnTier.Required,
-            "Default: Tidak",
-            "excused_monthly_meeting (Default: Tidak)",
-            "Default: Tidak (otomatis terisi di baris 2-200; kosong saat impor juga dianggap Tidak). Ubah ke Ya hanya jika izin resmi rapat bulanan. Tidak boleh keduanya Ya bersama attended_monthly_meeting.",
-            "Dropdown: Ya / Tidak — default Tidak (kosong dianggap Tidak; juga menerima Yes/No, true/false, 1/0).",
-            "Default Tidak (tidak perlu diubah jika tidak izin). Ya (dengan attended=Tidak) => maksimal 1 Misa Harian, 0 Misa Mingguan. Keduanya Tidak/kosong => 0 tugas.",
-            "Tidak",
+            ColumnTier.Optional,
+            "Opsional (kosong = Tidak)",
+            "excused_monthly_meeting (Opsional — kosong = Tidak)",
+            "Opsional (biarkan kosong jika Tidak izin rapat bulanan; sel kosong otomatis dianggap Tidak saat impor). Pilih Ya hanya jika izin resmi rapat bulanan. Tidak boleh keduanya Ya bersama attended_monthly_meeting.",
+            "Dropdown: Ya / Tidak (opsional; kosong dianggap Tidak; juga menerima Yes/No, true/false, 1/0).",
+            "Opsional, kosong saat template dibuat dan dianggap Tidak saat impor. Ya (dengan attended kosong/Tidak) => maksimal 1 Misa Harian, 0 Misa Mingguan. Keduanya kosong/Tidak => 0 tugas.",
+            "",
             24.0,
             DropdownListFormula: "\"Ya,Tidak\"",
             DropdownErrorTitle: "Pilihan Tidak Valid",
-            DropdownErrorMessage: "Pilih 'Ya' atau 'Tidak' (atau Yes/No, true/false)."),
+            DropdownErrorMessage: "Pilih 'Ya' atau 'Tidak', atau biarkan kosong (dianggap Tidak)."),
         new(
             LectorsSheetName,
             "harian_pagi",
@@ -463,14 +463,6 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
 
         WriteTemplateHeaders(ws, LectorColumns);
 
-        // Prepopulate default 'Tidak' for attended_monthly_meeting (col 2) and excused_monthly_meeting (col 3)
-        // across primary lector input rows (2..200) while keeping Ya/Tidak dropdowns editable.
-        for (int r = 2; r <= PrimaryAutoLastRow; r++)
-        {
-            ws.Cell(r, 2).Value = "Tidak";
-            ws.Cell(r, 3).Value = "Tidak";
-        }
-
         ws.SheetView.FreezeRows(1);
         ws.Range(1, 1, 1, LectorColumns.Length).SetAutoFilter();
 
@@ -713,11 +705,11 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
 
         string[][] sampleLectors =
         [
-            ["Maria", "Ya", "Tidak", "Ya", "Tidak", "Tidak", "Ya", "Tidak", "Tidak", "Ya", "Hadir: Harian Pagi & Mingguan Pagi + punya beberapa permintaan khusus (baris utama + baris tambahan 202+)"],
-            ["Andi", "Ya", "Tidak", "Tidak", "Tidak", "Ya", "Tidak", "Tidak", "Ya", "Ya", "Hadir: Kapan Saja (Harian & Mingguan) + permintaan jam pasti 06:00 & tanggal tertentu"],
-            ["Budi", "Ya", "Tidak", "Ya", "Ya", "Tidak", "Tidak", "Ya", "Tidak", "Ya", "Hadir: Harian Pagi & Sore, Mingguan Sore + pengecualian Misa Mingguan hari Sabtu"],
-            ["Siti", "Tidak", "Ya", "Tidak", "Ya", "Tidak", "Tidak", "Tidak", "Tidak", "Tidak", "Izin rapat: maksimal 1 Harian Sore (Mingguan boleh kosong/Tidak)"],
-            ["Dedi", "Tidak", "Tidak", "Tidak", "Tidak", "Tidak", "Tidak", "Tidak", "Tidak", "Tidak", "Tidak hadir tanpa izin: 0 tugas (tidak dijadwalkan)"]
+            ["Maria", "Ya", "", "Ya", "", "", "Ya", "", "", "Ya", "Hadir (kolom kosong = Tidak): Harian Pagi & Mingguan Pagi + punya beberapa permintaan khusus (baris utama + baris tambahan 202+)"],
+            ["Andi", "Ya", "", "", "", "Ya", "", "", "Ya", "Ya", "Hadir (kolom kosong = Tidak): Kapan Saja (Harian & Mingguan) + permintaan jam pasti 06:00 & tanggal tertentu"],
+            ["Budi", "Ya", "Tidak", "Ya", "Ya", "Tidak", "Tidak", "Ya", "Tidak", "Ya", "Hadir (boleh isi 'Tidak' secara eksplisit): Harian Pagi & Sore, Mingguan Sore + pengecualian Misa Mingguan hari Sabtu"],
+            ["Siti", "", "Ya", "", "Ya", "", "", "", "", "", "Izin rapat (attended kosong = Tidak): maksimal 1 Harian Sore (Mingguan boleh kosong)"],
+            ["Dedi", "", "", "", "", "", "", "", "", "", "Tidak hadir tanpa izin (kedua kolom rapat kosong = Tidak): 0 tugas (tidak dijadwalkan)"]
         ];
 
         int row = 6;
@@ -814,7 +806,7 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
 
         string[] steps =
         [
-            "1. Isi tabel 'Lectors' (satu baris per lektor, baris 2-200 untuk auto-populate): nama, status rapat bulanan (attended_monthly_meeting & excused_monthly_meeting otomatis default 'Tidak' dan kosong saat impor juga dianggap 'Tidak' — cukup ubah ke 'Ya' bila perlu), kesanggupan umum Misa Harian (pagi/sore/kapan_saja) dan Misa Mingguan (pagi/sore/kapan_saja), serta penanda has_specific_request.",
+            "1. Isi tabel 'Lectors' (satu baris per lektor, baris 2-200 untuk auto-populate): nama, status rapat bulanan (attended_monthly_meeting & excused_monthly_meeting bersifat opsional dan dibiarkan kosong secara default — sel kosong dianggap 'Tidak' saat impor, cukup pilih 'Ya' bila berlaku), kesanggupan umum Misa Harian (pagi/sore/kapan_saja) dan Misa Mingguan (pagi/sore/kapan_saja), serta penanda has_specific_request.",
             "2. Jika lektor memiliki kondisi/permintaan khusus, pilih has_specific_request = Ya di sheet 'Lectors'. Nama lektor tersebut OTOMATIS muncul pada baris sejajar (baris 2-200) di sheet 'Specific Requests' tanpa menggeser baris lektor lain.",
             "3. Buka sheet 'Specific Requests' dan lengkapi detail permintaan (request_mode, mass_type, day_of_week Senin-Minggu, time_period atau jam pasti 'time' HH:mm, specific_date, rentang tanggal, week_start/week_end, priority, notes). Untuk permintaan ke-2, ke-3, dst. bagi lektor yang sama, gunakan bagian 'PERMINTAAN TAMBAHAN' di baris 202-1000 dengan memilih nama dari dropdown.",
             "4. Jangan ubah judul kolom di Baris 1 atau hapus rumus otomatis pada Kolom A (baris 2-200). Jika has_specific_request diubah dari Ya ke Tidak saat detail sudah terisi, nama dan data tetap aman di baris tersebut (tidak bergeser/hilang) dan akan ditandai peringatan saat impor.",
@@ -913,7 +905,7 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
 
         string[] rules =
         [
-            "• Status Rapat Bulanan (Default: Tidak): Kolom attended_monthly_meeting & excused_monthly_meeting otomatis terisi default 'Tidak' pada baris 2-200 (kosong saat impor juga dianggap 'Tidak'), sehingga tidak perlu diisi manual bila tidak ada status khusus. Hadir (Ya, Tidak) => min 1 Harian + min 1 Mingguan. Izin (Tidak, Ya) => maks 1 Harian, 0 Mingguan. Tidak Hadir (Tidak/kosong, Tidak/kosong) => 0 tugas. Keduanya Ya => ditolak.",
+            "• Status Rapat Bulanan (Opsional, kosong = Tidak): Kolom attended_monthly_meeting & excused_monthly_meeting dibiarkan kosong secara default di template (tidak diisi 'Tidak' otomatis) dan sel kosong dianggap 'Tidak' saat impor — cukup pilih 'Ya' jika hadir atau izin resmi. Hadir (Ya, kosong/Tidak) => min 1 Harian + min 1 Mingguan. Izin (kosong/Tidak, Ya) => maks 1 Harian, 0 Mingguan. Tidak Hadir (kosong/Tidak, kosong/Tidak) => 0 tugas. Keduanya Ya => ditolak.",
             "• Kesanggupan Umum (General Availability): Periode yang TIDAK dipilih pada sheet 'Lectors' dianggap tidak bersedia (batasan keras). Lektor Hadir wajib memilih minimal satu opsi Harian dan satu opsi Mingguan; lektor Izin wajib memilih minimal satu opsi Harian (Mingguan boleh kosong).",
             "• Kapan Saja: Memilih 'harian_kapan_saja = Ya' atau 'mingguan_kapan_saja = Ya' berarti bersedia semua jam untuk jenis Misa tersebut (pemilihan pagi/sore bersamaan tetap sah dan tidak error).",
             "• Tata Letak 2 Bagian di 'Specific Requests': Baris 2-200 sejajar 1-ke-1 dengan 'Lectors' (kapasitas auto-populate hingga 199 lektor). Baris 201 adalah pembatas visual (diabaikan saat impor). Baris 202-1000 memakai dropdown =SpecificRequestLectors untuk permintaan ke-2, ke-3, dst. bagi lektor yang sama.",

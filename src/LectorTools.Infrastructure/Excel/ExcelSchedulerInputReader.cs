@@ -174,7 +174,7 @@ public sealed class ExcelSchedulerInputReader : ISchedulerInputReader
                 ?? GetCellString(xlRow, colMap, "has_specific_requests", CellValueKind.Boolean);
 
             // Skip unused template rows where lector_id & name are blank and all boolean columns
-            // are blank or default 'Tidak'/false (prevents false missing-name errors on pre-populated rows 2..200).
+            // are blank or 'Tidak'/false (supports both blank-by-default templates and legacy pre-filled rows).
             // Blank-name rows containing non-default values (e.g., 'Ya' or invalid text) are still passed to validation.
             if (string.IsNullOrWhiteSpace(lectorId) &&
                 string.IsNullOrWhiteSpace(name) &&
