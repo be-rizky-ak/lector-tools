@@ -68,8 +68,13 @@ public sealed class SchedulerExcelTests : IDisposable
                     "has_specific_request"
                 ],
                 Enumerable.Range(1, 10).Select(c => lectorsWs.Cell(1, c).GetString()).ToArray());
-            // Clean template has no dummy rows on Lectors or Specific Requests
-            Assert.Equal(1, lectorsWs.RangeUsed()!.LastRow().RowNumber());
+            // Template prepopulates default 'Tidak' on Lectors rows 2..200 while keeping 'name' blank
+            Assert.Equal(ExcelSchedulerTemplateGenerator.PrimaryAutoLastRow, lectorsWs.RangeUsed()!.LastRow().RowNumber());
+            Assert.True(lectorsWs.Cell(2, 1).IsEmpty());
+            Assert.Equal("Tidak", lectorsWs.Cell(2, 2).GetString());
+            Assert.Equal("Tidak", lectorsWs.Cell(2, 3).GetString());
+            Assert.Equal("Tidak", lectorsWs.Cell(ExcelSchedulerTemplateGenerator.PrimaryAutoLastRow, 2).GetString());
+            Assert.Equal("Tidak", lectorsWs.Cell(ExcelSchedulerTemplateGenerator.PrimaryAutoLastRow, 3).GetString());
 
             IXLWorksheet specificReqsWs = wb.Worksheet(ExcelSchedulerTemplateGenerator.SpecificRequestsSheetName);
             Assert.Equal(
@@ -899,6 +904,132 @@ public sealed class SchedulerExcelTests : IDisposable
         ScheduleValidationError err = Assert.Single(conflictValidation.Errors);
         Assert.Equal(2, err.SourceRowNumber);
         Assert.Equal("day_of_week", err.FieldName);
+    }
+
+    [Fact]
+    public async Task SchedulerTemplate_PrepopulatesTidakDefaults_KeepsEditableDropdowns_AndCleanlyImportsPartiallyFilledTemplate()
+    {
+        string templatePath = Path.Combine(_tempDir, "Defaults_Template.xlsx");
+        await _templateGenerator.GenerateTemplateAsync(templatePath);
+
+        // 1. Verify prepopulated 'Tidak' across rows 2..200 and editable Ya/Tidak dropdowns in OOXML
+        using (var wb = new XLWorkbook(templatePath))
+        {
+            IXLWorksheet lectorsWs = wb.Worksheet(ExcelSchedulerTemplateGenerator.LectorsSheetName);
+            for (int r = 2; r <= ExcelSchedulerTemplateGenerator.PrimaryAutoLastRow; r++)
+            {
+                Assert.True(lectorsWs.Cell(r, 1).IsEmpty(), $"Expected blank name on template row {r}.");
+                Assert.Equal("Tidak", lectorsWs.Cell(r, 2).GetString());
+                Assert.Equal("Tidak", lectorsWs.Cell(r, 3).GetString());
+            }
+
+            // Row 201+ remains blank beyond the primary lector range
+            Assert.True(lectorsWs.Cell(ExcelSchedulerTemplateGenerator.PrimaryAutoLastRow + 1, 2).IsEmpty());
+            Assert.True(lectorsWs.Cell(ExcelSchedulerTemplateGenerator.PrimaryAutoLastRow + 1, 3).IsEmpty());
+
+            // Verify Instructions sheet documents default 'Tidak' behavior
+            IXLWorksheet instructionsWs = wb.Worksheet(ExcelSchedulerTemplateGenerator.InstructionsSheetName);
+            string instructionsText = string.Join("\n", instructionsWs.CellsUsed().Select(c => c.GetFormattedString()));
+            Assert.Contains("Default: Tidak", instructionsText);
+            Assert.DoesNotContain("Wilayah", instructionsText, StringComparison.OrdinalIgnoreCase);
+        }
+
+        using (ZipArchive zip = ZipFile.OpenRead(templatePath))
+        {
+            XDocument lectorsXml = XDocument.Load(zip.GetEntry("xl/worksheets/sheet1.xml")!.Open());
+            XNamespace ns = lectorsXml.Root!.Name.Namespace;
+            List<XElement> dataValidations = lectorsXml.Descendants(ns + "dataValidation").ToList();
+
+            XElement attendedDv = Assert.Single(dataValidations, dv => (string?)dv.Attribute("sqref") == "B2:B1000");
+            Assert.Equal("list", (string?)attendedDv.Attribute("type"));
+            Assert.Equal("\"Ya,Tidak\"", attendedDv.Element(ns + "formula1")?.Value);
+            Assert.Equal("1", (string?)attendedDv.Attribute("allowBlank"));
+
+            XElement excusedDv = Assert.Single(dataValidations, dv => (string?)dv.Attribute("sqref") == "C2:C1000");
+            Assert.Equal("list", (string?)excusedDv.Attribute("type"));
+            Assert.Equal("\"Ya,Tidak\"", excusedDv.Element(ns + "formula1")?.Value);
+            Assert.Equal("1", (string?)excusedDv.Attribute("allowBlank"));
+        }
+
+        // 2. Partially fill only 5 lectors (leaving rows 7..200 untouched with blank names and default 'Tidak'/'Tidak')
+        using (var wb = new XLWorkbook(templatePath))
+        {
+            IXLWorksheet lectorsWs = wb.Worksheet(ExcelSchedulerTemplateGenerator.LectorsSheetName);
+            // Row 2: Maria — change only attended to Ya, leave default Tidak on excused
+            lectorsWs.Cell(2, 1).Value = "Maria";
+            lectorsWs.Cell(2, 2).Value = "Ya";
+            lectorsWs.Cell(2, 6).Value = "Ya"; // harian_kapan_saja
+            lectorsWs.Cell(2, 9).Value = "Ya"; // mingguan_kapan_saja
+
+            // Row 3: Andi — Excel native boolean true for attended, cleared blank for excused
+            lectorsWs.Cell(3, 1).Value = "Andi";
+            lectorsWs.Cell(3, 2).Value = true;
+            lectorsWs.Cell(3, 3).Clear(XLClearOptions.Contents);
+            lectorsWs.Cell(3, 6).Value = "Ya";
+            lectorsWs.Cell(3, 9).Value = "Ya";
+
+            // Row 4: Siti — leave default Tidak on attended, set mixed-case English Yes on excused
+            lectorsWs.Cell(4, 1).Value = "Siti";
+            lectorsWs.Cell(4, 3).Value = "  yEs ";
+            lectorsWs.Cell(4, 4).Value = "Ya"; // harian_pagi
+
+            // Row 5: Dedi — only enter name, keep prepopulated Tidak / Tidak defaults
+            lectorsWs.Cell(5, 1).Value = "Dedi";
+
+            // Row 6: Eka — enter name and clear both attendance cells to blank
+            lectorsWs.Cell(6, 1).Value = "Eka";
+            lectorsWs.Cell(6, 2).Clear(XLClearOptions.Contents);
+            lectorsWs.Cell(6, 3).Clear(XLClearOptions.Contents);
+
+            wb.Save();
+        }
+
+        // Importing partially filled template must skip unused rows 7..200 with zero false missing-name errors
+        ScheduleInputBatch batch = await _inputReader.ReadAsync(templatePath);
+        Assert.Empty(batch.HeaderErrors);
+        Assert.Empty(batch.MissingRequiredHeaders);
+        Assert.Equal(5, batch.LectorRows.Count);
+
+        ScheduleGenerationResult result = _scheduleGenerator.Generate(
+            batch,
+            ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 1));
+
+        Assert.True(result.IsValid, string.Join("; ", result.ValidationErrors.Select(e => e.FormattedMessage)));
+        Assert.Equal(LectorAttendanceEligibility.Attended, result.LectorSummaries.Single(s => s.LectorName == "Maria").Eligibility);
+        Assert.Equal(LectorAttendanceEligibility.Attended, result.LectorSummaries.Single(s => s.LectorName == "Andi").Eligibility);
+
+        LectorDutySummary siti = result.LectorSummaries.Single(s => s.LectorName == "Siti");
+        Assert.Equal(LectorAttendanceEligibility.Excused, siti.Eligibility);
+        Assert.InRange(siti.DailyDuties, 0, 1);
+        Assert.Equal(0, siti.WeeklyDuties);
+
+        LectorDutySummary dedi = result.LectorSummaries.Single(s => s.LectorName == "Dedi");
+        Assert.Equal(LectorAttendanceEligibility.Unexcused, dedi.Eligibility);
+        Assert.Equal(0, dedi.TotalDuties);
+
+        LectorDutySummary eka = result.LectorSummaries.Single(s => s.LectorName == "Eka");
+        Assert.Equal(LectorAttendanceEligibility.Unexcused, eka.Eligibility);
+        Assert.Equal(0, eka.TotalDuties);
+
+        // 3. Blank-name rows containing non-default values (e.g., 'Ya' or invalid text) must still trigger validation errors
+        string invalidBlankNamePath = Path.Combine(_tempDir, "BlankName_NonDefault.xlsx");
+        using (var wb = new XLWorkbook(templatePath))
+        {
+            IXLWorksheet lectorsWs = wb.Worksheet(ExcelSchedulerTemplateGenerator.LectorsSheetName);
+            // Row 10: blank name, but attended set to Ya
+            lectorsWs.Cell(10, 2).Value = "Ya";
+            // Row 11: blank name, invalid value in excused
+            lectorsWs.Cell(11, 3).Value = "maybe";
+            wb.SaveAs(invalidBlankNamePath);
+        }
+
+        ScheduleInputBatch invalidBatch = await _inputReader.ReadAsync(invalidBlankNamePath);
+        Assert.Equal(7, invalidBatch.LectorRows.Count); // 5 valid + rows 10 & 11
+        ScheduleValidationResult validation = new LectorTools.Core.Validators.ScheduleInputValidator().Validate(invalidBatch);
+        Assert.False(validation.IsValid);
+        Assert.Contains(validation.Errors, e => e.SourceRowNumber == 10 && e.FieldName == "name");
+        Assert.Contains(validation.Errors, e => e.SourceRowNumber == 11 && e.FieldName == "name");
+        Assert.Contains(validation.Errors, e => e.SourceRowNumber == 11 && e.FieldName == "excused_monthly_meeting");
     }
 
     private static void SetLectorRow(

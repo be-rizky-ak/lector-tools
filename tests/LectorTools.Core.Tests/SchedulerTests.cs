@@ -1849,4 +1849,158 @@ public sealed class SchedulerTests
         Assert.Contains("Conflicting 'day_of_week'", err.Message);
         Assert.Contains("weekly_day", err.Message);
     }
+
+    [Fact]
+    public void Validator_MonthlyMeetingAttendanceDefaults_BlankDefaultsToTidak_PreservesExplicitValues_AndRejectsInvalidTokens()
+    {
+        var validBatch = new ScheduleInputBatch
+        {
+            LectorRows =
+            [
+                // Both empty/null -> Tidak / Tidak (Unexcused)
+                Lector(2, "Dedi", null, null),
+                // Both whitespace -> Tidak / Tidak (Unexcused)
+                Lector(3, "Eka", "   ", "\t "),
+                // Only attended empty, excused = Ya -> Tidak / Ya (Excused)
+                Lector(4, "Siti", "", "Ya"),
+                // Only excused empty, attended = Ya -> Ya / Tidak (Attended)
+                Lector(5, "Maria", "Ya", "   "),
+                // Explicit Indonesian Ya / Tidak
+                Lector(6, "Budi", "  yA ", " tIdAk  "),
+                // Explicit English Yes / No with whitespace and mixed casing
+                Lector(7, "Andi", "  YeS ", "  nO "),
+                // Explicit Boolean true / false with whitespace and mixed casing
+                Lector(8, "Rina", " fAlSe ", " TrUe ")
+            ]
+        };
+
+        ScheduleValidationResult valid = _validator.Validate(validBatch);
+        Assert.True(valid.IsValid, string.Join("; ", valid.Errors.Select(e => e.FormattedMessage)));
+        Assert.Equal(7, valid.Lectors.Count);
+
+        LectorProfile dedi = valid.Lectors.Single(l => l.Name == "Dedi");
+        Assert.False(dedi.AttendedMonthlyMeeting);
+        Assert.False(dedi.ExcusedMonthlyMeeting);
+        Assert.Equal(LectorAttendanceEligibility.Unexcused, dedi.Eligibility);
+        Assert.Equal(0, dedi.MinHarian);
+        Assert.Equal(0, dedi.MaxHarian);
+        Assert.Equal(0, dedi.MinMingguan);
+        Assert.Equal(0, dedi.MaxMingguan);
+
+        LectorProfile eka = valid.Lectors.Single(l => l.Name == "Eka");
+        Assert.False(eka.AttendedMonthlyMeeting);
+        Assert.False(eka.ExcusedMonthlyMeeting);
+        Assert.Equal(LectorAttendanceEligibility.Unexcused, eka.Eligibility);
+
+        LectorProfile siti = valid.Lectors.Single(l => l.Name == "Siti");
+        Assert.False(siti.AttendedMonthlyMeeting);
+        Assert.True(siti.ExcusedMonthlyMeeting);
+        Assert.Equal(LectorAttendanceEligibility.Excused, siti.Eligibility);
+        Assert.Equal(0, siti.MinHarian);
+        Assert.Equal(1, siti.MaxHarian);
+        Assert.Equal(0, siti.MinMingguan);
+        Assert.Equal(0, siti.MaxMingguan);
+
+        LectorProfile maria = valid.Lectors.Single(l => l.Name == "Maria");
+        Assert.True(maria.AttendedMonthlyMeeting);
+        Assert.False(maria.ExcusedMonthlyMeeting);
+        Assert.Equal(LectorAttendanceEligibility.Attended, maria.Eligibility);
+        Assert.Equal(1, maria.MinHarian);
+        Assert.Null(maria.MaxHarian);
+        Assert.Equal(1, maria.MinMingguan);
+        Assert.Null(maria.MaxMingguan);
+
+        LectorProfile budi = valid.Lectors.Single(l => l.Name == "Budi");
+        Assert.True(budi.AttendedMonthlyMeeting);
+        Assert.False(budi.ExcusedMonthlyMeeting);
+        Assert.Equal(LectorAttendanceEligibility.Attended, budi.Eligibility);
+
+        LectorProfile andi = valid.Lectors.Single(l => l.Name == "Andi");
+        Assert.True(andi.AttendedMonthlyMeeting);
+        Assert.False(andi.ExcusedMonthlyMeeting);
+        Assert.Equal(LectorAttendanceEligibility.Attended, andi.Eligibility);
+
+        LectorProfile rina = valid.Lectors.Single(l => l.Name == "Rina");
+        Assert.False(rina.AttendedMonthlyMeeting);
+        Assert.True(rina.ExcusedMonthlyMeeting);
+        Assert.Equal(LectorAttendanceEligibility.Excused, rina.Eligibility);
+
+        // Invalid non-empty values and Ya / Ya combination must still be rejected clearly
+        var invalidBatch = new ScheduleInputBatch
+        {
+            LectorRows =
+            [
+                Lector(2, "BadAttended", "maybe", ""),
+                Lector(3, "BadExcused", "", "izin"),
+                Lector(4, "BothYa", "Ya", "Ya")
+            ]
+        };
+
+        ScheduleValidationResult invalid = _validator.Validate(invalidBatch);
+        Assert.False(invalid.IsValid);
+        Assert.Equal(3, invalid.Errors.Count);
+        Assert.Contains(invalid.Errors, e =>
+            e.SourceRowNumber == 2 &&
+            e.FieldName == "attended_monthly_meeting" &&
+            e.Message.Contains("Invalid 'attended_monthly_meeting'", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(invalid.Errors, e =>
+            e.SourceRowNumber == 3 &&
+            e.FieldName == "excused_monthly_meeting" &&
+            e.Message.Contains("Invalid 'excused_monthly_meeting'", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(invalid.Errors, e =>
+            e.SourceRowNumber == 4 &&
+            e.FieldName == "attended_monthly_meeting" &&
+            e.Message.Contains("cannot both be true", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void Generator_MonthlyMeetingDefaults_PreserveExactEligibilityQuotasEndToEnd()
+    {
+        var batch = new ScheduleInputBatch
+        {
+            LectorRows =
+            [
+                // Attended with blank excused -> normal eligibility & min 1 Harian + min 1 Mingguan
+                Lector(2, "Maria", "Ya", null),
+                Lector(3, "Andi", "Yes", "  "),
+                // Excused with blank attended -> max 1 Harian, 0 Mingguan
+                Lector(4, "Siti", null, "Ya"),
+                // Both blank -> Unexcused -> 0 duties (identical to Tidak / Tidak)
+                Lector(5, "Dedi", null, ""),
+                // Explicit Tidak / Tidak -> Unexcused -> 0 duties
+                Lector(6, "Tono", "Tidak", "Tidak")
+            ]
+        };
+
+        ScheduleGenerationResult result = _generator.Generate(
+            batch,
+            ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 1));
+
+        Assert.True(result.IsValid, string.Join("; ", result.ValidationErrors.Select(e => e.FormattedMessage)));
+
+        LectorDutySummary maria = result.LectorSummaries.Single(s => s.LectorName == "Maria");
+        Assert.Equal(LectorAttendanceEligibility.Attended, maria.Eligibility);
+        Assert.True(maria.DailyDuties >= 1);
+        Assert.True(maria.WeeklyDuties >= 1);
+
+        LectorDutySummary andi = result.LectorSummaries.Single(s => s.LectorName == "Andi");
+        Assert.Equal(LectorAttendanceEligibility.Attended, andi.Eligibility);
+        Assert.True(andi.DailyDuties >= 1);
+        Assert.True(andi.WeeklyDuties >= 1);
+
+        LectorDutySummary siti = result.LectorSummaries.Single(s => s.LectorName == "Siti");
+        Assert.Equal(LectorAttendanceEligibility.Excused, siti.Eligibility);
+        Assert.InRange(siti.DailyDuties, 0, 1);
+        Assert.Equal(0, siti.WeeklyDuties);
+
+        LectorDutySummary dedi = result.LectorSummaries.Single(s => s.LectorName == "Dedi");
+        Assert.Equal(LectorAttendanceEligibility.Unexcused, dedi.Eligibility);
+        Assert.Equal(0, dedi.DailyDuties);
+        Assert.Equal(0, dedi.WeeklyDuties);
+
+        LectorDutySummary tono = result.LectorSummaries.Single(s => s.LectorName == "Tono");
+        Assert.Equal(LectorAttendanceEligibility.Unexcused, tono.Eligibility);
+        Assert.Equal(0, tono.DailyDuties);
+        Assert.Equal(0, tono.WeeklyDuties);
+    }
 }
