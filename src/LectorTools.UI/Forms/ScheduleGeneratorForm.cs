@@ -664,8 +664,9 @@ internal sealed class ScheduleGeneratorForm : Form
                 return;
             }
 
-            _lectorsMetricLabel.Text =
-                $"{result.TotalLectors} ({result.AttendedLectorCount} Attended, {result.ExcusedLectorCount} Excused, {result.UnexcusedLectorCount} Unexcused)";
+            _lectorsMetricLabel.Text = result.OnLeaveLectorCount > 0
+                ? $"{result.TotalLectors} ({result.AttendedLectorCount} Attended, {result.ExcusedLectorCount} Excused, {result.OnLeaveLectorCount} On Leave, {result.UnexcusedLectorCount} Unexcused)"
+                : $"{result.TotalLectors} ({result.AttendedLectorCount} Attended, {result.ExcusedLectorCount} Excused, {result.UnexcusedLectorCount} Unexcused)";
             _requestsMetricLabel.Text = result.TotalRequestCount.ToString(CultureInfo.InvariantCulture);
             _assignmentsMetricLabel.Text =
                 $"Daily {result.FilledDailySlots}/{result.DailyAssignments.Count}  •  Weekly {result.FilledWeeklyPositions}/{result.TotalWeeklyPositions}";
@@ -769,16 +770,17 @@ internal sealed class ScheduleGeneratorForm : Form
                 int rowIdx = _summaryGrid.Rows.Add(
                     summary.LectorId,
                     summary.LectorName,
-                    summary.Eligibility.ToString(),
+                    summary.FormatEligibilityDisplay(),
                     summary.DailyDuties,
                     summary.WeeklyDuties,
                     summary.TotalDuties,
                     quotaText,
                     summary.MatchedIncludePreferences);
 
-                if (summary.Eligibility == LectorAttendanceEligibility.Unexcused)
+                if (summary.IsIneligibleForDuty)
                 {
                     _summaryGrid.Rows[rowIdx].DefaultCellStyle.BackColor = MutedRowTint;
+                    _summaryGrid.Rows[rowIdx].Cells[2].Style.ForeColor = MutedTextColor;
                 }
                 else if (!summary.MeetsMinimumQuotas)
                 {
@@ -819,9 +821,9 @@ internal sealed class ScheduleGeneratorForm : Form
                 int rowIdx = _availabilityGrid.Rows.Add(
                     lector.LectorId,
                     lector.Name,
-                    lector.Eligibility.ToString(),
-                    lector.GeneralAvailability.FormatHarianSummary(),
-                    lector.GeneralAvailability.FormatMingguanSummary(),
+                    lector.FormatEligibilityDisplay(),
+                    lector.FormatHarianAvailabilityDisplay(),
+                    lector.FormatMingguanAvailabilityDisplay(),
                     flagText,
                     specificCount,
                     statusText);
@@ -832,9 +834,12 @@ internal sealed class ScheduleGeneratorForm : Form
                     availRow.DefaultCellStyle.BackColor = WarningRowTint;
                     availRow.DefaultCellStyle.ForeColor = WarningTextColor;
                 }
-                else if (lector.Eligibility == LectorAttendanceEligibility.Unexcused)
+                else if (lector.IsIneligibleForDuty)
                 {
                     availRow.DefaultCellStyle.BackColor = MutedRowTint;
+                    availRow.Cells[2].Style.ForeColor = MutedTextColor;
+                    availRow.Cells[3].Style.ForeColor = MutedTextColor;
+                    availRow.Cells[4].Style.ForeColor = MutedTextColor;
                 }
                 else if (lector.HasSpecificRequest)
                 {
@@ -1226,9 +1231,9 @@ internal sealed class ScheduleGeneratorForm : Form
         grid.Columns.Add("QuotasMet", "Min Quotas Met");
         grid.Columns.Add("IncludeHits", "Include Hits");
 
-        grid.Columns[0].FillWeight = 8;
-        grid.Columns[1].FillWeight = 24;
-        grid.Columns[2].FillWeight = 14;
+        grid.Columns[0].FillWeight = 7;
+        grid.Columns[1].FillWeight = 21;
+        grid.Columns[2].FillWeight = 18;
         grid.Columns[3].FillWeight = 11;
         grid.Columns[4].FillWeight = 11;
         grid.Columns[5].FillWeight = 11;
@@ -1248,13 +1253,13 @@ internal sealed class ScheduleGeneratorForm : Form
         grid.Columns.Add("RequestStatus", "Specific Request Status");
 
         grid.Columns[0].FillWeight = 5;
-        grid.Columns[1].FillWeight = 16;
-        grid.Columns[2].FillWeight = 10;
-        grid.Columns[3].FillWeight = 21;
-        grid.Columns[4].FillWeight = 22;
+        grid.Columns[1].FillWeight = 15;
+        grid.Columns[2].FillWeight = 14;
+        grid.Columns[3].FillWeight = 19;
+        grid.Columns[4].FillWeight = 20;
         grid.Columns[5].FillWeight = 8;
         grid.Columns[6].FillWeight = 6;
-        grid.Columns[7].FillWeight = 12;
+        grid.Columns[7].FillWeight = 13;
     }
 
     private static void ConfigureRequestsGrid(DataGridView grid)
