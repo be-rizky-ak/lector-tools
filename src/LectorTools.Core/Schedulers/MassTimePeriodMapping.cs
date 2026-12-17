@@ -15,6 +15,9 @@ public sealed class MassTimePeriodMapping
     /// Default parish period-to-time mapping:
     /// - Daily Mass (harian): pagi = 05:30, 06:00; sore = 17:30
     /// - Weekly Mass (mingguan): pagi = 07:00, 09:00; sore = 16:30, 18:30
+    /// Note on evening-time discrepancy: <see cref="MassSlotGenerator"/> defines Daily Mass evening
+    /// ('harian sore') as 17:30, whereas 16:30 is a Weekly Mass evening ('mingguan sore') time.
+    /// Exact time '16:30' is intentionally rejected as conflicting when paired with 'harian' + 'sore'.
     /// </summary>
     public static MassTimePeriodMapping Default { get; } = new(
         new Dictionary<(MassType, MassTimePeriod), IReadOnlyList<string>>

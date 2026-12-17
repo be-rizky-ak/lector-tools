@@ -163,6 +163,25 @@ public sealed class RawRequestInputRow
     public string? WeeklyDay { get; init; }
     public string? SpecificDate { get; init; }
     public string? Notes { get; init; }
+
+    public bool HasAnyDetailValue =>
+        !string.IsNullOrWhiteSpace(RequestId) ||
+        !string.IsNullOrWhiteSpace(RequestMode) ||
+        !string.IsNullOrWhiteSpace(Priority) ||
+        !string.IsNullOrWhiteSpace(WeekStart) ||
+        !string.IsNullOrWhiteSpace(WeekEnd) ||
+        !string.IsNullOrWhiteSpace(DateStart) ||
+        !string.IsNullOrWhiteSpace(DateEnd) ||
+        !string.IsNullOrWhiteSpace(DayOfWeek) ||
+        !string.IsNullOrWhiteSpace(Time) ||
+        !string.IsNullOrWhiteSpace(TimePeriod) ||
+        !string.IsNullOrWhiteSpace(MassType) ||
+        !string.IsNullOrWhiteSpace(WeeklyDay) ||
+        !string.IsNullOrWhiteSpace(SpecificDate) ||
+        !string.IsNullOrWhiteSpace(Notes);
+
+    public bool IsUnfilledPlaceholderRow =>
+        !string.IsNullOrWhiteSpace(LectorName) && !HasAnyDetailValue;
 }
 
 /// <summary>

@@ -324,6 +324,17 @@ public sealed class ScheduleInputValidator : ISchedulerInputValidator
         var requests = new List<LectorRequest>(batch.RequestRows.Count);
         foreach (RawRequestInputRow raw in batch.RequestRows)
         {
+            // Skip unfilled auto-populated placeholder rows (lector_name populated via formula, all detail columns blank)
+            // so IncompleteSpecificRequest warning flags the lector instead of failing with missing request_mode.
+            if (raw.IsUnfilledPlaceholderRow)
+            {
+                string cleanedKey = NormalizeLectorKey(SlotValueParser.NormalizePersonName(raw.LectorName!));
+                if (nameToIdMap.ContainsKey(cleanedKey))
+                {
+                    continue;
+                }
+            }
+
             LectorRequest? validated = _requestValidator.ValidateRow(
                 raw,
                 requestsSheetName,
@@ -353,13 +364,13 @@ public sealed class ScheduleInputValidator : ISchedulerInputValidator
                 {
                     warnings.Add(new ScheduleWarning(
                         ScheduleWarningCategory.IncompleteSpecificRequest,
-                        $"Lectors Row {lector.SourceRowNumber}: '{lector.Name}' is marked has_specific_request = Ya, but has no entries in '{requestsSheetName}'. Add their specific request row(s) or set has_specific_request to Tidak."));
+                        $"Lectors Row {lector.SourceRowNumber}: '{lector.Name}' is marked has_specific_request = Ya, but has no filled request details in '{requestsSheetName}'. Complete their specific request row(s) or set has_specific_request to Tidak."));
                 }
                 else if (!lector.HasSpecificRequest && count > 0)
                 {
                     warnings.Add(new ScheduleWarning(
                         ScheduleWarningCategory.SpecificRequestFlagMismatch,
-                        $"Lectors Row {lector.SourceRowNumber}: '{lector.Name}' has {count} entry/entries in '{requestsSheetName}', but has_specific_request is set to Tidak/blank on 'Lectors'. Set has_specific_request to Ya to keep both sheets in sync."));
+                        $"Lectors Row {lector.SourceRowNumber}: '{lector.Name}' has {count} preserved entry/entries in '{requestsSheetName}', but has_specific_request is set to Tidak/blank on 'Lectors'. Existing request details are preserved for review; set has_specific_request to Ya or clear the request row(s) to keep both sheets in sync."));
                 }
             }
         }
