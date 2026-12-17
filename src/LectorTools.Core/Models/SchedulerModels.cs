@@ -68,7 +68,8 @@ public enum ScheduleWarningCategory
     QuotaNotMet = 3,
     IncompleteSpecificRequest = 4,
     SpecificRequestFlagMismatch = 5,
-    AvailabilityConflict = 6
+    AvailabilityConflict = 6,
+    WorkloadImbalance = 7
 }
 
 /// <summary>
@@ -231,9 +232,11 @@ public sealed class LectorGeneralAvailability
     public bool HarianPagi { get; init; }
     public bool HarianSore { get; init; }
     public bool HarianKapanSaja { get; init; }
+    public bool HarianDefaultedToKapanSaja { get; init; }
     public bool MingguanPagi { get; init; }
     public bool MingguanSore { get; init; }
     public bool MingguanKapanSaja { get; init; }
+    public bool MingguanDefaultedToKapanSaja { get; init; }
 
     public bool IsHarianPagiAvailable => !HasAvailabilityData || HarianKapanSaja || HarianPagi;
     public bool IsHarianSoreAvailable => !HasAvailabilityData || HarianKapanSaja || HarianSore;
@@ -276,6 +279,11 @@ public sealed class LectorGeneralAvailability
             string times = string.Join(", ",
                 mapping.GetTimes(MassType.Harian, MassTimePeriod.Pagi)
                     .Concat(mapping.GetTimes(MassType.Harian, MassTimePeriod.Sore)));
+            if (HarianDefaultedToKapanSaja)
+            {
+                return $"Kapan Saja (Default: {times})";
+            }
+
             return HarianKapanSaja ? $"Kapan Saja ({times})" : $"Pagi & Sore ({times})";
         }
 
@@ -305,6 +313,11 @@ public sealed class LectorGeneralAvailability
             string times = string.Join(", ",
                 mapping.GetTimes(MassType.Mingguan, MassTimePeriod.Pagi)
                     .Concat(mapping.GetTimes(MassType.Mingguan, MassTimePeriod.Sore)));
+            if (MingguanDefaultedToKapanSaja)
+            {
+                return $"Kapan Saja (Default: {times})";
+            }
+
             return MingguanKapanSaja ? $"Kapan Saja ({times})" : $"Pagi & Sore ({times})";
         }
 
@@ -510,6 +523,26 @@ public sealed record ScheduleWarning(
     string Message);
 
 /// <summary>
+/// Per-Mass-type workload balance metrics across equally eligible lectors.
+/// </summary>
+public sealed class WorkloadDistributionMetrics
+{
+    public int DailyEligibleLectorCount { get; init; }
+    public int DailyMinDuties { get; init; }
+    public int DailyMaxDuties { get; init; }
+    public int DailySpread => DailyEligibleLectorCount > 0 ? DailyMaxDuties - DailyMinDuties : 0;
+    public bool HasDailyImbalance => DailySpread > 1;
+    public string? DailyImbalanceReason { get; init; }
+
+    public int WeeklyEligibleLectorCount { get; init; }
+    public int WeeklyMinDuties { get; init; }
+    public int WeeklyMaxDuties { get; init; }
+    public int WeeklySpread => WeeklyEligibleLectorCount > 0 ? WeeklyMaxDuties - WeeklyMinDuties : 0;
+    public bool HasWeeklyImbalance => WeeklySpread > 1;
+    public string? WeeklyImbalanceReason { get; init; }
+}
+
+/// <summary>
 /// Complete result of running the Automated Duty Scheduler.
 /// </summary>
 public sealed class ScheduleGenerationResult
@@ -523,6 +556,7 @@ public sealed class ScheduleGenerationResult
     public IReadOnlyList<DailyScheduleAssignment> DailyAssignments { get; init; } = [];
     public IReadOnlyList<WeeklyScheduleAssignment> WeeklyAssignments { get; init; } = [];
     public IReadOnlyList<LectorDutySummary> LectorSummaries { get; init; } = [];
+    public WorkloadDistributionMetrics WorkloadMetrics { get; init; } = new();
     public IReadOnlyList<LectorProfile> ValidatedLectors { get; init; } = [];
     public IReadOnlyList<LectorRequest> ValidatedRequests { get; init; } = [];
     public bool HasSpecificRequestFlagColumn { get; init; }

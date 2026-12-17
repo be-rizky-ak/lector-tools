@@ -205,17 +205,41 @@ public sealed class ScheduleInputValidator : ISchedulerInputValidator
                 rowValid = false;
             }
 
-            // 7. Validate General Availability flags when availability columns are present
+            // 7. Validate General Availability flags when availability columns are present.
+            //    All 6 availability columns are optional:
+            //    - All 3 Harian fields blank => defaults to harian_kapan_saja (available for all Daily Mass times).
+            //    - All 3 Mingguan fields blank => defaults to mingguan_kapan_saja (available for all Weekly Mass times).
+            //    - If at least one field in a group is populated, honor explicit Ya/Tidak selections
+            //      (kapan_saja = Ya overrides individual period selections; explicit Tidak with no Ya opts out).
             LectorGeneralAvailability generalAvailability = LectorGeneralAvailability.Unrestricted;
             if (hasAvailabilitySchema)
             {
                 bool availParseOk = true;
+                bool harianAllBlank =
+                    string.IsNullOrWhiteSpace(raw.HarianPagi) &&
+                    string.IsNullOrWhiteSpace(raw.HarianSore) &&
+                    string.IsNullOrWhiteSpace(raw.HarianKapanSaja);
+                bool mingguanAllBlank =
+                    string.IsNullOrWhiteSpace(raw.MingguanPagi) &&
+                    string.IsNullOrWhiteSpace(raw.MingguanSore) &&
+                    string.IsNullOrWhiteSpace(raw.MingguanKapanSaja);
+
                 bool harianPagi = ParseAvailabilityFlag(raw.HarianPagi, "harian_pagi", rowNum, errors, ref availParseOk);
                 bool harianSore = ParseAvailabilityFlag(raw.HarianSore, "harian_sore", rowNum, errors, ref availParseOk);
                 bool harianKapanSaja = ParseAvailabilityFlag(raw.HarianKapanSaja, "harian_kapan_saja", rowNum, errors, ref availParseOk);
                 bool mingguanPagi = ParseAvailabilityFlag(raw.MingguanPagi, "mingguan_pagi", rowNum, errors, ref availParseOk);
                 bool mingguanSore = ParseAvailabilityFlag(raw.MingguanSore, "mingguan_sore", rowNum, errors, ref availParseOk);
                 bool mingguanKapanSaja = ParseAvailabilityFlag(raw.MingguanKapanSaja, "mingguan_kapan_saja", rowNum, errors, ref availParseOk);
+
+                if (harianAllBlank)
+                {
+                    harianKapanSaja = true;
+                }
+
+                if (mingguanAllBlank)
+                {
+                    mingguanKapanSaja = true;
+                }
 
                 if (!availParseOk)
                 {
@@ -229,12 +253,14 @@ public sealed class ScheduleInputValidator : ISchedulerInputValidator
                         HarianPagi = harianPagi,
                         HarianSore = harianSore,
                         HarianKapanSaja = harianKapanSaja,
+                        HarianDefaultedToKapanSaja = harianAllBlank,
                         MingguanPagi = mingguanPagi,
                         MingguanSore = mingguanSore,
-                        MingguanKapanSaja = mingguanKapanSaja
+                        MingguanKapanSaja = mingguanKapanSaja,
+                        MingguanDefaultedToKapanSaja = mingguanAllBlank
                     };
 
-                    // Validate non-empty availability for eligible lectors' applicable Mass types
+                    // Validate explicit opt-out (all populated fields set to Tidak) for eligible lectors' applicable Mass types
                     if (rowValid && displayName is not null)
                     {
                         if (attended)
@@ -245,7 +271,7 @@ public sealed class ScheduleInputValidator : ISchedulerInputValidator
                                     LectorsSheetName,
                                     rowNum,
                                     "harian_kapan_saja",
-                                    $"Missing general availability for attended lector '{displayName}': select at least one Daily Mass option (harian_pagi, harian_sore, or harian_kapan_saja) and at least one Weekly Mass option (mingguan_pagi, mingguan_sore, or mingguan_kapan_saja)."));
+                                    $"No general availability selected for attended lector '{displayName}': select at least one Daily Mass option (harian_pagi, harian_sore, or harian_kapan_saja) and at least one Weekly Mass option (mingguan_pagi, mingguan_sore, or mingguan_kapan_saja), or leave a group blank to default to Kapan Saja."));
                                 rowValid = false;
                             }
                             else
@@ -256,7 +282,7 @@ public sealed class ScheduleInputValidator : ISchedulerInputValidator
                                         LectorsSheetName,
                                         rowNum,
                                         "harian_kapan_saja",
-                                        $"Missing Daily Mass (Harian) availability for attended lector '{displayName}': select at least one of harian_pagi, harian_sore, or harian_kapan_saja."));
+                                        $"No Daily Mass (Harian) availability selected for attended lector '{displayName}': select at least one of harian_pagi, harian_sore, or harian_kapan_saja (or leave all three blank to default to Kapan Saja)."));
                                     rowValid = false;
                                 }
 
@@ -266,7 +292,7 @@ public sealed class ScheduleInputValidator : ISchedulerInputValidator
                                         LectorsSheetName,
                                         rowNum,
                                         "mingguan_kapan_saja",
-                                        $"Missing Weekly Mass (Mingguan) availability for attended lector '{displayName}': select at least one of mingguan_pagi, mingguan_sore, or mingguan_kapan_saja."));
+                                        $"No Weekly Mass (Mingguan) availability selected for attended lector '{displayName}': select at least one of mingguan_pagi, mingguan_sore, or mingguan_kapan_saja (or leave all three blank to default to Kapan Saja)."));
                                     rowValid = false;
                                 }
                             }
@@ -277,7 +303,7 @@ public sealed class ScheduleInputValidator : ISchedulerInputValidator
                                 LectorsSheetName,
                                 rowNum,
                                 "harian_kapan_saja",
-                                $"Missing Daily Mass (Harian) availability for excused lector '{displayName}': select at least one of harian_pagi, harian_sore, or harian_kapan_saja (Weekly Mass availability may be left blank)."));
+                                $"No Daily Mass (Harian) availability selected for excused lector '{displayName}': select at least one of harian_pagi, harian_sore, or harian_kapan_saja (or leave all three blank to default to Kapan Saja)."));
                             rowValid = false;
                         }
                     }
