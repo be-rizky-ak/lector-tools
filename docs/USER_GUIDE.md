@@ -109,7 +109,7 @@ Once all rows are valid (`Validation: Valid (0 Errors)`), inspect the three data
    - Click **Download Excel Template** and save `Scheduler_Input_Template.xlsx`.
    - Open the workbook in Excel and fill in:
      - **`Lectors` (General Availability)**: One row per lector with `Ya`/`Tidak` dropdowns (also accepts `Yes`/`No`, `true`/`false`):
-       - **Attendance**: `name`, `attended_monthly_meeting`, `excused_monthly_meeting`. Both attendance columns default to **`Tidak`** (pre-populated on rows `2..200` and treated as `Tidak` if left blank on import), so you only need to change them to `Ya` when a lector attended or was officially excused. Unused rows with blank names and default `Tidak` values are skipped automatically on import.
+       - **Attendance**: `name`, `attended_monthly_meeting`, `excused_monthly_meeting`. Both attendance columns are optional and left **blank by default** in the template (with `Ya`/`Tidak` dropdowns); blank cells are treated as **`Tidak`** on import without modifying your file, so you only need to select `Ya` when a lector attended or was officially excused. Unused blank rows are skipped automatically on import.
        - **Harian (Daily Mass) availability**: `harian_pagi` (`05:30`, `06:00`), `harian_sore` (`17:30`), `harian_kapan_saja` (all Daily Mass times).
        - **Mingguan (Weekly Mass) availability**: `mingguan_pagi` (`07:00`, `09:00`), `mingguan_sore` (`16:30`, `18:30`), `mingguan_kapan_saja` (all Weekly Mass times).
        - **`has_specific_request`**: Select `Ya` if the lector has additional individual conditions to enter in `Specific Requests`.

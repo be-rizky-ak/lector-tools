@@ -158,17 +158,17 @@ UTF-8 encoded RFC 4180 CSV export of either the **Summary Ranking** or **Per-Slo
 
 ### 7.1 Downloadable Input Template (`Scheduler_Input_Template.xlsx`)
 Click **Download Excel Template** inside **Schedule Generator** to generate a workbook with 4 visible sheets (`Lectors`, `Specific Requests`, `Examples`, `Instructions`) plus 1 hidden helper sheet (`_Lookup`):
-1. **`Lectors`** *(Clean, directly importable — primary rows `2..200` pre-populated with default `Tidak` attendance values; unused blank-name rows are skipped cleanly on import)*:
+1. **`Lectors`** *(Clean, directly importable — all data rows start blank by default; unused blank rows are skipped cleanly on import)*:
    - **Core attendance columns**:
      - `name` *(Required)*: Must be non-empty and unique (case-insensitive, trimmed).
-     - `attended_monthly_meeting`, `excused_monthly_meeting` *(Default: `Tidak`)*: Editable `Ya`/`Tidak` dropdowns pre-populated with `Tidak` on rows `2..200` (also accepts `Yes`/`No`, `true`/`false`, `1`/`0`, case-insensitive/trimmed, and Excel native booleans). Leaving either cell blank on import also defaults to `Tidak` (`false`), while invalid non-empty text still produces a clear validation error.
+     - `attended_monthly_meeting`, `excused_monthly_meeting` *(Optional — blank = `Tidak`)*: Left **blank by default** in the generated template (not pre-populated with `Tidak`), with editable `Ya`/`Tidak` dropdowns on rows `2..1000` (also accepts `Yes`/`No`, `true`/`false`, `1`/`0`, case-insensitive/trimmed, and Excel native booleans). Leaving either cell blank or whitespace-only is treated as `Tidak` (`false`) during import/normalization without modifying the input file, while invalid non-empty text still produces a clear validation error.
    - **General Availability columns** (`Ya`/`Tidak` dropdown; blank treated as `Tidak`):
      - Daily Mass (`harian`): `harian_pagi` (`05:30`, `06:00`), `harian_sore` (`17:30`), `harian_kapan_saja` (all Daily Mass times).
      - Weekly Mass (`mingguan`): `mingguan_pagi` (`07:00`, `09:00`), `mingguan_sore` (`16:30`, `18:30`), `mingguan_kapan_saja` (all Weekly Mass times).
    - **Specific request flag**: `has_specific_request` (`Ya`/`Tidak` dropdown; blank treated as `Tidak`).
    - **Validation rules**:
      - `name` must be non-empty and unique (case-insensitive, trimmed); `attended = Ya` AND `excused = Ya` is rejected.
-     - Unused rows with a blank `name` and only blank or default `Tidak` values are skipped cleanly on import; blank-name rows containing non-default values (such as `Ya` or invalid text) still report validation errors.
+     - Unused blank rows in `Lectors` (and legacy rows with a blank `name` and only blank or `Tidak` values) are skipped cleanly on import; blank-name rows containing non-default values (such as `Ya` or invalid text) still report validation errors.
      - Eligibility rules remain unchanged: `Ya`/`Tidak` → normal eligibility & minimum duties; `Tidak`/`Ya` → max 1 Harian, 0 Mingguan; `Tidak`/`Tidak` (or blank/blank) → 0 duties.
      - When availability columns are present, `Attended` lectors must select at least one `Harian` and one `Mingguan` option; `Excused` lectors must select at least one `Harian` option (blank `Mingguan` is valid); `Unexcused` lectors may leave all availability blank.
      - Selecting `Kapan Saja` alongside individual period flags (`pagi`/`sore`) is valid (individual flags treated as redundant).
