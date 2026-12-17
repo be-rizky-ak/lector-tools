@@ -158,30 +158,39 @@ UTF-8 encoded RFC 4180 CSV export of either the **Summary Ranking** or **Per-Slo
 
 ### 7.1 Downloadable Input Template (`Scheduler_Input_Template.xlsx`)
 Click **Download Excel Template** inside **Schedule Generator** to generate a workbook with 4 visible sheets (`Lectors`, `Specific Requests`, `Examples`, `Instructions`) plus 1 hidden helper sheet (`_Lookup`):
-1. **`Lectors`** *(Clean, directly importable — all data rows start blank by default; unused blank rows are skipped cleanly on import)*:
-   - **Core attendance columns**:
+1. **`Lectors`** *(Clean, directly importable — 11 columns `A..K`, all data rows start blank by default; unused blank rows are skipped cleanly on import)*:
+   - **Core attendance & leave columns**:
      - `name` *(Required)*: Must be non-empty and unique (case-insensitive, trimmed).
      - `attended_monthly_meeting`, `excused_monthly_meeting` *(Optional — blank = `Tidak`)*: Left **blank by default** in the generated template (not pre-populated with `Tidak`), with editable `Ya`/`Tidak` dropdowns on rows `2..1000` (also accepts `Yes`/`No`, `true`/`false`, `1`/`0`, case-insensitive/trimmed, and Excel native booleans). Leaving either cell blank or whitespace-only is treated as `Tidak` (`false`) during import/normalization without modifying the input file, while invalid non-empty text still produces a clear validation error.
-   - **General Availability columns** *(Optional — `Ya`/`Tidak` dropdown; leaving all 3 fields in a group blank defaults to `Kapan Saja`)*:
+     - `sedang_cuti` *(Optional — blank = `Tidak`)*: Positioned right after `excused_monthly_meeting` (Column `D`), left **blank by default** with an editable `Ya`/`Tidak` dropdown on rows `2..1000` (also accepts `Yes`/`No`, `true`/`false`, `1`/`0`, case-insensitive/trimmed, and Excel native booleans). Independent of monthly TB attendance; blank/whitespace (or a missing column in legacy workbooks) defaults to `Tidak` (`false`) without modifying the input file. Invalid non-empty text produces a clear validation error.
+   - **General Availability columns** *(Optional — `Ya`/`Tidak` dropdown; leaving all 3 fields in a group blank defaults to `Kapan Saja` for eligible lectors)*:
      - Daily Mass (`harian`): `harian_pagi` (`05:30`, `06:00`), `harian_sore` (`17:30`), `harian_kapan_saja` (all Daily Mass times).
      - Weekly Mass (`mingguan`): `mingguan_pagi` (`07:00`, `09:00`), `mingguan_sore` (`16:30`, `18:30`), `mingguan_kapan_saja` (all Weekly Mass times).
-   - **Specific request flag**: `has_specific_request` (`Ya`/`Tidak` dropdown; blank treated as `Tidak`).
-   - **Validation rules**:
-     - `name` must be non-empty and unique (case-insensitive, trimmed); `attended = Ya` AND `excused = Ya` is rejected.
-     - Unused blank rows in `Lectors` (and legacy rows with a blank `name` and only blank or `Tidak` values) are skipped cleanly on import; blank-name rows containing non-default values (such as `Ya` or invalid text) still report validation errors.
-     - Eligibility rules remain unchanged: `Ya`/`Tidak` → normal eligibility & minimum duties; `Tidak`/`Ya` → max 1 Harian, 0 Mingguan; `Tidak`/`Tidak` (or blank/blank) → 0 duties.
-     - **Simplified General Availability Defaults**:
+   - **Specific request flag**: `has_specific_request` (Column `K`, `Ya`/`Tidak` dropdown; blank treated as `Tidak`).
+   - **Validation & hard eligibility rules**:
+     - `name` must be non-empty and unique (case-insensitive, trimmed); `attended = Ya` AND `excused = Ya` is rejected regardless of `sedang_cuti`.
+     - Unused blank rows in `Lectors` (where `lector_id` & `name` are blank and all boolean columns including `sedang_cuti` are blank or `Tidak`/`false`) are skipped cleanly on import; blank-name rows containing non-default values (such as `Ya` or invalid text in any flag including `sedang_cuti`) still report validation errors.
+     - **Eligibility truth table (`attended_monthly_meeting` / `excused_monthly_meeting` / `sedang_cuti`)**:
+       - `Ya` / `Tidak` / `Tidak` → Normal eligibility (`min_harian = 1`, `min_mingguan = 1`, no max cap).
+       - `Tidak` / `Ya` / `Tidak` → Excused (`min_harian = 0`, `min_mingguan = 0`, `max_harian = 1`, `max_mingguan = 0`).
+       - `Tidak` / `Tidak` / `Tidak` (or blank) → Unexcused (`0` Harian, `0` Mingguan; `Tidak Eligible`).
+       - `Ya` / `Tidak` / `Ya` → On Leave (`0` Harian, `0` Mingguan; `Tidak Eligible` — `sedang_cuti = Ya` **always overrides** normal TB attendance).
+       - `Tidak` / `Ya` / `Ya` → On Leave (`0` Harian, `0` Mingguan; `Tidak Eligible`).
+       - `Tidak` / `Tidak` / `Ya` → On Leave (`0` Harian, `0` Mingguan; `Tidak Eligible`).
+       - `Ya` / `Ya` / *(any)* → Validation error (invalid attendance combination).
+     - `sedang_cuti = Ya` is a **hard eligibility restriction** applied before optimization: on-leave lectors are never required to select General Availability, never trigger missing-availability errors or `QuotaNotMet` warnings, and never receive duties even if they have General Availability or `include` requests. In scheduling results (`Availability` tab), both `Harian Availability` and `Mingguan Availability` explicitly display **`Tidak Eligible`** (never `Kapan Saja`) for unexcused and on-leave lectors.
+     - **Simplified General Availability Defaults** *(for eligible lectors)*:
        - If all 3 **Harian** fields (`harian_pagi`, `harian_sore`, `harian_kapan_saja`) are blank/empty, the group automatically defaults to **`harian_kapan_saja = true`** (zero validation errors).
        - If all 3 **Mingguan** fields (`mingguan_pagi`, `mingguan_sore`, `mingguan_kapan_saja`) are blank/empty, the group automatically defaults to **`mingguan_kapan_saja = true`** (zero validation errors).
        - If **at least one** field in a group is populated: `kapan_saja = Ya` overrides individual periods (`pagi`/`sore`); explicit `pagi = Ya` or `sore = Ya` restricts that lector to the selected period(s); explicitly entering `Tidak` without any `Ya` in that group represents an explicit opt-out (which triggers a validation error for eligible lectors requiring that Mass type: `Attended` needs Harian & Mingguan; `Excused` needs Harian).
      - Unselected periods (when a group is explicitly restricted) act as **hard unavailability constraints** in the scheduler.
-   - **Legacy compatibility**: Optional `lector_id` is still accepted on import; legacy workbooks without availability columns default to unrestricted general availability.
+   - **Legacy compatibility**: Optional `lector_id` is still accepted on import; older workbooks without `sedang_cuti` default `sedang_cuti` to `false` (`Tidak`), and legacy workbooks without availability columns default to unrestricted general availability.
 2. **`Specific Requests`** *(Two-section row-safe layout — unlimited rows per lector; legacy `Requests` sheet name also accepted on import)*:
    - **Template columns (13 user-friendly columns; technical `request_id`/`lector_id` hidden from ordinary users)**:
      `lector_name`, `request_mode`, `mass_type`, `day_of_week`, `time_period`, `time`, `specific_date`, `date_start`, `date_end`, `week_start`, `week_end`, `priority`, `notes`
    - **Two-section layout & row-safe auto-population**:
-     - **Primary Auto-Populated Rows (`2..200`, up to 199 lectors)**: 1-to-1 row-aligned with `Lectors` rows `2..200`. Column A (`lector_name`) contains a classic row-locked Excel formula:
-       `IF(Lectors!A{r}="","",IF(OR(Lectors!J{r}=TRUE,Lectors!J{r}=1,UPPER(TRIM(Lectors!J{r}))="YA",UPPER(TRIM(Lectors!J{r}))="YES",UPPER(TRIM(Lectors!J{r}))="TRUE",COUNTA(B{r}:M{r})>0),Lectors!A{r},""))`
+     - **Primary Auto-Populated Rows (`2..200`, up to 199 lectors)**: 1-to-1 row-aligned with `Lectors` rows `2..200`. Column A (`lector_name`) contains a classic row-locked Excel formula referencing `has_specific_request` in Column `K`:
+       `IF(Lectors!A{r}="","",IF(OR(Lectors!K{r}=TRUE,Lectors!K{r}=1,UPPER(TRIM(Lectors!K{r}))="YA",UPPER(TRIM(Lectors!K{r}))="YES",UPPER(TRIM(Lectors!K{r}))="TRUE",COUNTA(B{r}:M{r})>0),Lectors!A{r},""))`
        - Marking `has_specific_request = Ya` on `Lectors` row `r` immediately displays `Lectors!A{r}` in `Specific Requests!A{r}`.
        - **Safe `Ya` → `Tidak` behavior (no row shift, no data loss)**: Because each primary row is locked to `Lectors` row `r`, toggling `Ya` → `Tidak` never shifts any other lector's rows. If `B{r}:M{r}` is empty, Column A clears to `""`; if `B{r}:M{r}` already has user-entered details, Column A keeps `Lectors!A{r}` visible so existing details remain associated and are flagged with a `SpecificRequestFlagMismatch` warning on import.
        - **Unfilled auto-populated rows**: If `lector_name` is auto-populated while all detail columns `B{r}:M{r}` are blank, the importer skips it as a constraint and emits an `IncompleteSpecificRequest` warning (never failing with a missing `request_mode` error). Partially filled rows missing `request_mode` still fail validation.
