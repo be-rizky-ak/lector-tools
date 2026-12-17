@@ -170,21 +170,32 @@ Click **Download Excel Template** inside **Schedule Generator** to generate a wo
      - Selecting `Kapan Saja` alongside individual period flags (`pagi`/`sore`) is valid (individual flags treated as redundant).
      - Unselected periods act as **hard unavailability constraints** in the scheduler.
    - **Legacy compatibility**: Optional `lector_id` is still accepted on import; legacy workbooks without availability columns default to unrestricted general availability.
-2. **`Specific Requests`** *(Clean, directly importable — unlimited rows per lector; legacy `Requests` sheet name also accepted on import)*:
-   - **Template columns (12 user-friendly columns; technical `request_id`/`lector_id` hidden from ordinary users)**:
-     `lector_name`, `request_mode`, `mass_type`, `time_period`, `weekly_day`, `specific_date`, `date_start`, `date_end`, `week_start`, `week_end`, `priority`, `notes`
-   - **Excel dropdown & date validations (rows `2..1000`)**:
-     - `lector_name`: Dynamic dropdown (`=SpecificRequestLectors`) backed by hidden `_Lookup` sheet (`COUNT` + `INDEX`/`MATCH`, classic Excel-compatible with zero dynamic-array `#SPILL!` issues) and defined name `OFFSET(_Lookup!$B$2,0,0,MAX(1,COUNT(_Lookup!$A$2:$A$1000)),1)`. Automatically lists **only** lectors marked `has_specific_request = Ya` on `Lectors`.
+2. **`Specific Requests`** *(Two-section row-safe layout — unlimited rows per lector; legacy `Requests` sheet name also accepted on import)*:
+   - **Template columns (13 user-friendly columns; technical `request_id`/`lector_id` hidden from ordinary users)**:
+     `lector_name`, `request_mode`, `mass_type`, `time_period`, `time`, `weekly_day`, `specific_date`, `date_start`, `date_end`, `week_start`, `week_end`, `priority`, `notes`
+   - **Two-section layout & row-safe auto-population**:
+     - **Primary Auto-Populated Rows (`2..200`, up to 199 lectors)**: 1-to-1 row-aligned with `Lectors` rows `2..200`. Column A (`lector_name`) contains a classic row-locked Excel formula:
+       `IF(Lectors!A{r}="","",IF(OR(Lectors!J{r}=TRUE,Lectors!J{r}=1,UPPER(TRIM(Lectors!J{r}))="YA",UPPER(TRIM(Lectors!J{r}))="YES",UPPER(TRIM(Lectors!J{r}))="TRUE",COUNTA(B{r}:M{r})>0),Lectors!A{r},""))`
+       - Marking `has_specific_request = Ya` on `Lectors` row `r` immediately displays `Lectors!A{r}` in `Specific Requests!A{r}`.
+       - **Safe `Ya` → `Tidak` behavior (no row shift, no data loss)**: Because each primary row is locked to `Lectors` row `r`, toggling `Ya` → `Tidak` never shifts any other lector's rows. If `B{r}:M{r}` is empty, Column A clears to `""`; if `B{r}:M{r}` already has user-entered details, Column A keeps `Lectors!A{r}` visible so existing details remain associated and are flagged with a `SpecificRequestFlagMismatch` warning on import.
+       - **Unfilled auto-populated rows**: If `lector_name` is auto-populated while all detail columns `B{r}:M{r}` are blank, the importer skips it as a constraint and emits an `IncompleteSpecificRequest` warning (never failing with a missing `request_mode` error). Partially filled rows missing `request_mode` still fail validation.
+     - **Visual Divider Banner (Row `201`)**: Merged section header automatically skipped by `ExcelSchedulerInputReader`.
+     - **Additional Request Rows (`202..1000`)**: Used for 2nd, 3rd, or Nth specific requests for any lector marked `has_specific_request = Ya`. Column A uses the dynamic `=SpecificRequestLectors` dropdown backed by the hidden `_Lookup` sheet (`COUNT` + `INDEX`/`MATCH`, classic Excel-compatible with zero `#SPILL!` errors) and defined name `OFFSET(_Lookup!$B$2,0,0,MAX(1,COUNT(_Lookup!$A$2:$A$1000)),1)`.
+   - **Excel dropdown, time & date validations (rows `2..200` and `202..1000`)**:
+     - `lector_name`: Auto-populated formula on `2..200`; `=SpecificRequestLectors` dropdown on `202..1000`.
      - `request_mode`: `include`, `exclude`
      - `mass_type`: `harian`, `mingguan`
      - `time_period`: `pagi`, `sore`
-     - `weekly_day`: `Sabtu`, `Minggu`
+     - `time`: Exact 24-hour Mass start time formatted `HH:mm` (e.g., `05:30`, `06:00`, `17:30`, `07:00`, `09:00`, `16:30`, `18:30`)
+     - `weekly_day`: `Sabtu`, `Minggu` (only applicable to `mingguan`; rejected with `harian`)
      - `specific_date`, `date_start`, `date_end`: Excel date validation (`2000-01-01` to `2100-12-31`, `IgnoreBlanks = true`) formatted `yyyy-MM-dd`
-   - **Backward-compatible legacy columns**: `request_id`, `day_of_week`, and exact `time` (`HH:mm`) continue to be supported on import if present in existing workbooks.
-   - **Interaction & diagnostics**:
+   - **Backward-compatible legacy columns**: `request_id` and `day_of_week` continue to be supported on import if present in existing workbooks.
+   - **Interaction, time consistency & diagnostics**:
      - All populated filters evaluate as conjunction (AND); blank optional columns act as wildcards.
+     - If both `time_period` and exact `time` are populated, `time` must belong to the mapped times for that `time_period` (and `mass_type`, if specified), otherwise validation fails with a clear error.
+     - **Daily Mass evening-time discrepancy (`16:30` vs `17:30`)**: `MassSlotGenerator` defines Daily Mass evening (`harian sore`) as **`17:30`**, whereas **`16:30`** is a Weekly Mass evening (`mingguan sore`) time. Pairing `mass_type = harian`, `time_period = sore`, and `time = 16:30` is intentionally rejected with a clear validation error.
      - `exclude` further restricts eligible slots (hard constraint). `include` adds weighted `priority` (default `1`) on eligible slots and never overrides General Unavailability (conflicts emit `AvailabilityConflict` diagnostic warnings).
-     - `has_specific_request = Ya` with 0 entries in `Specific Requests` emits `IncompleteSpecificRequest`; `has_specific_request = Tidak` with entries emits `SpecificRequestFlagMismatch`.
+     - `has_specific_request = Ya` with 0 filled entries in `Specific Requests` emits `IncompleteSpecificRequest`; `has_specific_request = Tidak` with preserved entries emits `SpecificRequestFlagMismatch`.
      - `notes` (also accepts `catatan`) is preserved trimmed for traceability and shown in the UI preview.
 
    **Period-to-Time Mapping (`MassTimePeriodMapping`)**:
