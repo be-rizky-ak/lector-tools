@@ -1529,4 +1529,129 @@ public sealed class SchedulerTests
         Assert.Contains(result.DailyAssignments, a =>
             a.LectorName == "Maria" && a.Slot.Date == new DateOnly(2026, 6, 3) && a.Slot.Time == "17:30");
     }
+
+    [Fact]
+    public void Validator_UnfilledAutoPopulatedPlaceholderRow_EmitsIncompleteWarningInsteadOfMissingRequestModeError_WhilePartialRowStillErrors()
+    {
+        var unfilledBatch = new ScheduleInputBatch
+        {
+            HasGeneralAvailabilityColumns = true,
+            HasSpecificRequestFlagColumn = true,
+            RequestsSheetDisplayName = "Specific Requests",
+            LectorRows =
+            [
+                new()
+                {
+                    SourceRowNumber = 2,
+                    Name = "Maria",
+                    AttendedMonthlyMeeting = "Ya",
+                    ExcusedMonthlyMeeting = "Tidak",
+                    HarianKapanSaja = "Ya",
+                    MingguanKapanSaja = "Ya",
+                    HasSpecificRequest = "Ya"
+                }
+            ],
+            RequestRows =
+            [
+                // Auto-populated Column A only; all detail columns B..M are blank
+                new()
+                {
+                    SourceRowNumber = 2,
+                    LectorName = "Maria"
+                }
+            ]
+        };
+
+        ScheduleValidationResult unfilledResult = _validator.Validate(unfilledBatch);
+        Assert.True(unfilledResult.IsValid);
+        Assert.Empty(unfilledResult.Errors);
+        Assert.Empty(unfilledResult.Requests);
+        Assert.Contains(unfilledResult.Warnings, w =>
+            w.Category == ScheduleWarningCategory.IncompleteSpecificRequest &&
+            w.Message.Contains("Maria"));
+
+        // Partially filled row (specific_date populated, but request_mode missing) MUST still report error
+        var partialBatch = new ScheduleInputBatch
+        {
+            HasGeneralAvailabilityColumns = true,
+            HasSpecificRequestFlagColumn = true,
+            RequestsSheetDisplayName = "Specific Requests",
+            LectorRows = unfilledBatch.LectorRows,
+            RequestRows =
+            [
+                new()
+                {
+                    SourceRowNumber = 2,
+                    LectorName = "Maria",
+                    SpecificDate = "2026-06-07"
+                }
+            ]
+        };
+
+        ScheduleValidationResult partialResult = _validator.Validate(partialBatch);
+        Assert.False(partialResult.IsValid);
+        Assert.Contains(partialResult.Errors, e =>
+            e.SourceRowNumber == 2 &&
+            e.FieldName == "request_mode" &&
+            e.Message.Contains("Missing required 'request_mode'"));
+    }
+
+    [Fact]
+    public void Validator_TimePeriodAndExactTimeConsistency_AcceptsValidPairs_AndRejectsHarianSore1630Discrepancy()
+    {
+        var validBatch = new ScheduleInputBatch
+        {
+            HasGeneralAvailabilityColumns = true,
+            HasSpecificRequestFlagColumn = true,
+            RequestsSheetDisplayName = "Specific Requests",
+            LectorRows =
+            [
+                new()
+                {
+                    SourceRowNumber = 2,
+                    Name = "Maria",
+                    AttendedMonthlyMeeting = "Ya",
+                    ExcusedMonthlyMeeting = "Tidak",
+                    HarianKapanSaja = "Ya",
+                    MingguanKapanSaja = "Ya",
+                    HasSpecificRequest = "Ya"
+                }
+            ],
+            RequestRows =
+            [
+                new() { SourceRowNumber = 2, LectorName = "Maria", RequestMode = "include", MassType = "harian", TimePeriod = "pagi", Time = "06:00", Priority = "4" },
+                new() { SourceRowNumber = 3, LectorName = "Maria", RequestMode = "include", MassType = "harian", TimePeriod = "sore", Time = "17:30", Priority = "3" },
+                new() { SourceRowNumber = 4, LectorName = "Maria", RequestMode = "include", MassType = "mingguan", TimePeriod = "sore", Time = "16:30", Priority = "3" },
+                new() { SourceRowNumber = 5, LectorName = "Maria", RequestMode = "exclude", MassType = "mingguan", Time = "18:30" }
+            ]
+        };
+
+        ScheduleValidationResult validResult = _validator.Validate(validBatch);
+        Assert.True(validResult.IsValid);
+        Assert.Equal(4, validResult.Requests.Count);
+        Assert.Equal("06:00", validResult.Requests[0].Time);
+        Assert.Equal("17:30", validResult.Requests[1].Time);
+        Assert.Equal("16:30", validResult.Requests[2].Time);
+        Assert.Equal("18:30", validResult.Requests[3].Time);
+
+        // Explicitly reject harian + sore + 16:30 (Daily Mass evening is 17:30, not 16:30)
+        var conflictBatch = new ScheduleInputBatch
+        {
+            HasGeneralAvailabilityColumns = true,
+            HasSpecificRequestFlagColumn = true,
+            RequestsSheetDisplayName = "Specific Requests",
+            LectorRows = validBatch.LectorRows,
+            RequestRows =
+            [
+                new() { SourceRowNumber = 2, LectorName = "Maria", RequestMode = "include", MassType = "harian", TimePeriod = "sore", Time = "16:30" },
+                new() { SourceRowNumber = 3, LectorName = "Maria", RequestMode = "include", MassType = "mingguan", TimePeriod = "pagi", Time = "18:30" }
+            ]
+        };
+
+        ScheduleValidationResult conflictResult = _validator.Validate(conflictBatch);
+        Assert.False(conflictResult.IsValid);
+        Assert.Equal(2, conflictResult.Errors.Count);
+        Assert.Contains(conflictResult.Errors, e => e.SourceRowNumber == 2 && e.FieldName == "time_period" && e.Message.Contains("17:30"));
+        Assert.Contains(conflictResult.Errors, e => e.SourceRowNumber == 3 && e.FieldName == "time_period" && e.Message.Contains("07:00"));
+    }
 }
