@@ -172,7 +172,7 @@ Click **Download Excel Template** inside **Schedule Generator** to generate a wo
    - **Legacy compatibility**: Optional `lector_id` is still accepted on import; legacy workbooks without availability columns default to unrestricted general availability.
 2. **`Specific Requests`** *(Two-section row-safe layout — unlimited rows per lector; legacy `Requests` sheet name also accepted on import)*:
    - **Template columns (13 user-friendly columns; technical `request_id`/`lector_id` hidden from ordinary users)**:
-     `lector_name`, `request_mode`, `mass_type`, `time_period`, `time`, `weekly_day`, `specific_date`, `date_start`, `date_end`, `week_start`, `week_end`, `priority`, `notes`
+     `lector_name`, `request_mode`, `mass_type`, `day_of_week`, `time_period`, `time`, `specific_date`, `date_start`, `date_end`, `week_start`, `week_end`, `priority`, `notes`
    - **Two-section layout & row-safe auto-population**:
      - **Primary Auto-Populated Rows (`2..200`, up to 199 lectors)**: 1-to-1 row-aligned with `Lectors` rows `2..200`. Column A (`lector_name`) contains a classic row-locked Excel formula:
        `IF(Lectors!A{r}="","",IF(OR(Lectors!J{r}=TRUE,Lectors!J{r}=1,UPPER(TRIM(Lectors!J{r}))="YA",UPPER(TRIM(Lectors!J{r}))="YES",UPPER(TRIM(Lectors!J{r}))="TRUE",COUNTA(B{r}:M{r})>0),Lectors!A{r},""))`
@@ -185,16 +185,19 @@ Click **Download Excel Template** inside **Schedule Generator** to generate a wo
      - `lector_name`: Auto-populated formula on `2..200`; `=SpecificRequestLectors` dropdown on `202..1000`.
      - `request_mode`: `include`, `exclude`
      - `mass_type`: `harian`, `mingguan`
-     - `time_period`: `pagi`, `sore`
+     - `day_of_week`: `Senin`, `Selasa`, `Rabu`, `Kamis`, `Jumat`, `Sabtu`, `Minggu` (case-insensitive; also accepts English `Monday`–`Sunday` on import). Applies to both `harian` and `mingguan` (or omitted `mass_type`).
+     - `time_period`: `pagi`, `sore` (also accepts `morning` alias)
      - `time`: Exact 24-hour Mass start time formatted `HH:mm` (e.g., `05:30`, `06:00`, `17:30`, `07:00`, `09:00`, `16:30`, `18:30`)
-     - `weekly_day`: `Sabtu`, `Minggu` (only applicable to `mingguan`; rejected with `harian`)
      - `specific_date`, `date_start`, `date_end`: Excel date validation (`2000-01-01` to `2100-12-31`, `IgnoreBlanks = true`) formatted `yyyy-MM-dd`
-   - **Backward-compatible legacy columns**: `request_id` and `day_of_week` continue to be supported on import if present in existing workbooks.
-   - **Interaction, time consistency & diagnostics**:
+     - `week_start`, `week_end`: `1`–`5` dropdown (any positive integer `>= 1` accepted)
+     - `priority`: `normal` (`1`), `high` (`3`) dropdown (any positive integer `>= 1` also accepted; blank defaults to `1`)
+   - **Backward-compatible legacy columns**: `request_id` and legacy `weekly_day` (`Sabtu`/`Minggu`) continue to be supported on import if present in existing workbooks. Legacy `weekly_day` maps into the unified `day_of_week` field; if both `day_of_week` and `weekly_day` are populated on the same row with conflicting values, validation reports a clear error (agreeing values are accepted cleanly).
+   - **Interaction, slot feasibility, time consistency & diagnostics**:
      - All populated filters evaluate as conjunction (AND); blank optional columns act as wildcards.
+     - **Slot feasibility validation against `MassSlotGenerator`**: Impossible combinations that match zero parish Mass slots are rejected with clear errors — e.g., `mingguan` + `Senin`..`Jumat`, `harian` + `Minggu`, `mingguan` + `Sabtu` + `pagi`, `harian` + `Sabtu` + `sore`/`17:30`, or `day_of_week` conflicting with `specific_date.DayOfWeek`.
      - If both `time_period` and exact `time` are populated, `time` must belong to the mapped times for that `time_period` (and `mass_type`, if specified), otherwise validation fails with a clear error.
      - **Daily Mass evening-time discrepancy (`16:30` vs `17:30`)**: `MassSlotGenerator` defines Daily Mass evening (`harian sore`) as **`17:30`**, whereas **`16:30`** is a Weekly Mass evening (`mingguan sore`) time. Pairing `mass_type = harian`, `time_period = sore`, and `time = 16:30` is intentionally rejected with a clear validation error.
-     - `exclude` further restricts eligible slots (hard constraint). `include` adds weighted `priority` (default `1`) on eligible slots and never overrides General Unavailability (conflicts emit `AvailabilityConflict` diagnostic warnings).
+     - `exclude` further restricts eligible slots (hard constraint). `include` adds weighted `priority` (`normal` = `1`, `high` = `3`, or custom integer) on eligible slots and never overrides General Unavailability (conflicts emit `AvailabilityConflict` diagnostic warnings).
      - `has_specific_request = Ya` with 0 filled entries in `Specific Requests` emits `IncompleteSpecificRequest`; `has_specific_request = Tidak` with preserved entries emits `SpecificRequestFlagMismatch`.
      - `notes` (also accepts `catatan`) is preserved trimmed for traceability and shown in the UI preview.
 
