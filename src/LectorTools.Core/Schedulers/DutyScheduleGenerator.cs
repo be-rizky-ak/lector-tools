@@ -91,13 +91,17 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
             .ToList();
         Dictionary<int, LectorProfile> lectorsById = lectors.ToDictionary(l => l.LectorId);
 
+        // Apply hard leave (sedang_cuti) and TB attendance eligibility BEFORE assignment optimization:
+        // OnLeave and Unexcused lectors are completely excluded from attendedLectors, excusedLectors,
+        // dailyEligiblePool, minimum quota demands, workload balance pools, and all candidate assignments.
         List<LectorProfile> attendedLectors = lectors
-            .Where(l => l.Eligibility == LectorAttendanceEligibility.Attended)
+            .Where(l => !l.SedangCuti && l.Eligibility == LectorAttendanceEligibility.Attended)
             .ToList();
         List<LectorProfile> excusedLectors = lectors
-            .Where(l => l.Eligibility == LectorAttendanceEligibility.Excused)
+            .Where(l => !l.SedangCuti && l.Eligibility == LectorAttendanceEligibility.Excused)
             .ToList();
-        int unexcusedCount = lectors.Count(l => l.Eligibility == LectorAttendanceEligibility.Unexcused);
+        int onLeaveCount = lectors.Count(l => l.SedangCuti || l.Eligibility == LectorAttendanceEligibility.OnLeave);
+        int unexcusedCount = lectors.Count(l => !l.SedangCuti && l.Eligibility == LectorAttendanceEligibility.Unexcused);
 
         // Pre-compute hard exclusions (General Availability + Specific 'exclude' requests)
         // and summed include preference scores (only for eligible slots)
@@ -112,6 +116,18 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
 
         foreach (LectorProfile lector in lectors)
         {
+            // Hard eligibility barrier: ineligible lectors (sedang_cuti = Ya or unexcused TB absentees)
+            // are excluded from all slots regardless of General Availability or Specific 'include' requests.
+            if (lector.IsIneligibleForDuty)
+            {
+                foreach (MassSlot slot in allSlots)
+                {
+                    excludedPairs.Add((lector.LectorId, slot.SlotId));
+                }
+
+                continue;
+            }
+
             requestsByLector.TryGetValue(lector.LectorId, out List<LectorRequest>? lectorRequests);
 
             foreach (MassSlot slot in allSlots)
@@ -537,6 +553,7 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
                 LectorId = lector.LectorId,
                 LectorName = lector.Name,
                 Eligibility = lector.Eligibility,
+                SedangCuti = lector.SedangCuti,
                 DailyDuties = dCount,
                 WeeklyDuties = wCount,
                 MinDailyQuota = lector.MinHarian,
@@ -568,6 +585,7 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
             TotalLectors = lectors.Count,
             AttendedLectorCount = attendedLectors.Count,
             ExcusedLectorCount = excusedLectors.Count,
+            OnLeaveLectorCount = onLeaveCount,
             UnexcusedLectorCount = unexcusedCount,
             TotalRequestCount = validation.Requests.Count
         };
