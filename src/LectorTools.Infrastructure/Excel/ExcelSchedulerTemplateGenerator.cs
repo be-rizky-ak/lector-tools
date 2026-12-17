@@ -21,7 +21,13 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
     public const string LookupSheetName = "_Lookup";
 
     public const string SpecificRequestLectorsDefinedName = "SpecificRequestLectors";
+    public const int PrimaryAutoLastRow = 200;
+    public const int AdditionalRequestsDividerRow = 201;
+    public const int AdditionalRequestsStartRow = 202;
     public const int ValidationLastRow = 1000;
+    public const string AdditionalRequestsBannerPrefix = "---";
+    public const string AdditionalRequestsBannerText =
+        "--- PERMINTAAN TAMBAHAN (Baris 202-1000): Gunakan baris di bawah ini untuk permintaan ke-2, ke-3, dst. bagi lektor bertanda has_specific_request = Ya (pilih nama dari dropdown) ---";
     public const string SpecificRequestLectorsFormula =
         "OFFSET(_Lookup!$B$2,0,0,MAX(1,COUNT(_Lookup!$A$2:$A$1000)),1)";
 
@@ -90,7 +96,7 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
             "name (Wajib)",
             "Masukkan nama lengkap/unik lektor (tidak peka huruf besar/kecil). Nama kosong atau duplikat ditolak.",
             "Nama unik lektor (contoh: Maria, Andi, Budi).",
-            "ID internal dibuat otomatis saat impor. Nama dengan has_specific_request = Ya otomatis muncul di dropdown 'Specific Requests'.",
+            "ID internal dibuat otomatis saat impor. Lektor dengan has_specific_request = Ya otomatis muncul di baris sejajar (baris 2-200) sheet 'Specific Requests' dan di dropdown baris tambahan (202-1000).",
             "Maria",
             22.0),
         new(
@@ -213,7 +219,7 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
             "has_specific_request (Permintaan Khusus)",
             "Pilih Ya jika lektor memiliki permintaan khusus/tanggal tertentu di sheet 'Specific Requests'.",
             "Dropdown: Ya / Tidak (kosong dianggap Tidak).",
-            "Hanya lektor bertanda Ya yang otomatis muncul di dropdown 'Specific Requests.lector_name'.",
+            "Memilih Ya otomatis mengisi nama lektor pada baris sejajar (2-200) di sheet 'Specific Requests' dan menambahkannya ke dropdown baris tambahan (202-1000). Jika diubah kembali ke Tidak saat detail sudah terisi, data detail tetap aman (tidak hilang/bergeser).",
             "Ya",
             21.0,
             DropdownListFormula: "\"Ya,Tidak\"",
@@ -228,10 +234,10 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
             "lector_name",
             ColumnTier.Required,
             "Wajib / Required",
-            "lector_name (Wajib)",
-            "Pilih nama lektor dari dropdown (otomatis terisi dari sheet 'Lectors' yang bertanda has_specific_request = Ya).",
-            "Dropdown otomatis berisi lektor dengan has_specific_request = Ya.",
-            "Satu lektor boleh memiliki banyak baris permintaan khusus. Pastikan has_specific_request = Ya di sheet 'Lectors'.",
+            "lector_name (Otomatis / Dropdown)",
+            "Baris 2-200 terisi OTOMATIS dari sheet 'Lectors' saat has_specific_request = Ya (sejajar baris). Untuk permintaan ke-2/ke-3, gunakan baris 202-1000 dan pilih dari dropdown.",
+            "Baris 2-200: rumus otomatis sejajar 'Lectors'. Baris 202-1000: dropdown =SpecificRequestLectors.",
+            "Satu lektor boleh memiliki banyak permintaan khusus (baris utama 2-200 + baris tambahan 202-1000). Jika has_specific_request diubah ke Tidak saat detail sudah ada, nama tetap tampil agar data tidak hilang.",
             "Maria",
             22.0,
             DropdownListFormula: $"={SpecificRequestLectorsDefinedName}",
@@ -271,14 +277,25 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
             ColumnTier.Optional,
             "Opsional",
             "time_period (Opsional)",
-            "Pilih periode waktu: 'pagi' atau 'sore'. Kosongkan jika berlaku untuk semua jam.",
+            "Pilih periode waktu: 'pagi' atau 'sore'. Kosongkan jika berlaku untuk semua jam atau gunakan kolom 'time' untuk jam pasti.",
             "Dropdown: pagi / sore (juga menerima 'morning'), atau kosong.",
-            "Harian: pagi = 05:30, 06:00 | sore = 17:30. Mingguan: pagi = 07:00, 09:00 | sore = 16:30, 18:30.",
+            "Harian: pagi = 05:30, 06:00 | sore = 17:30 (bukan 16:30). Mingguan: pagi = 07:00, 09:00 | sore = 16:30, 18:30.",
             "pagi",
             14.0,
             DropdownListFormula: "\"pagi,sore\"",
             DropdownErrorTitle: "Periode Waktu Tidak Valid",
             DropdownErrorMessage: "Pilih 'pagi' atau 'sore', atau kosongkan."),
+        new(
+            SpecificRequestsSheetName,
+            "time",
+            ColumnTier.Optional,
+            "Opsional",
+            "time (Opsional — Jam Pasti HH:mm)",
+            "Masukkan jam Misa pasti berformat 24-jam HH:mm (misal: 05:30, 06:00, 17:30 untuk Harian; 07:00, 09:00, 16:30, 18:30 untuk Mingguan). Kosongkan jika tidak membatasi jam pasti.",
+            "Format 24-jam HH:mm (contoh: 06:00, 16:30, 18:30), atau kosong.",
+            "Mencocokkan hanya jam Misa tersebut. Jika diisi bersama 'time_period', jam harus cocok dengan periode & jenis Misa (catatan: Misa Harian sore adalah 17:30, bukan 16:30).",
+            "06:00",
+            12.0),
         new(
             SpecificRequestsSheetName,
             "weekly_day",
@@ -456,7 +473,7 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
         for (int r = 2; r <= ValidationLastRow; r++)
         {
             string condition =
-                $"AND({LectorsSheetName}!A{r}<>\"\",OR(UPPER(TRIM({LectorsSheetName}!J{r}))=\"YA\",UPPER(TRIM({LectorsSheetName}!J{r}))=\"YES\",UPPER(TRIM({LectorsSheetName}!J{r}))=\"TRUE\",{LectorsSheetName}!J{r}=1))";
+                $"AND({LectorsSheetName}!A{r}<>\"\",OR({LectorsSheetName}!J{r}=TRUE,{LectorsSheetName}!J{r}=1,UPPER(TRIM({LectorsSheetName}!J{r}))=\"YA\",UPPER(TRIM({LectorsSheetName}!J{r}))=\"YES\",UPPER(TRIM({LectorsSheetName}!J{r}))=\"TRUE\"))";
 
             ws.Cell(r, 1).FormulaA1 = r == 2
                 ? $"IF({condition},1,\"\")"
@@ -472,20 +489,71 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
         ws.Column(2).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
         ws.Column(3).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
         ws.Column(4).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+
+        // Exact time column (5): HH:mm
+        ws.Column(5).Style.NumberFormat.Format = "HH:mm";
         ws.Column(5).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
 
-        // Date columns: specific_date (6), date_start (7), date_end (8)
-        for (int dateCol = 6; dateCol <= 8; dateCol++)
+        ws.Column(6).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+
+        // Date columns: specific_date (7), date_start (8), date_end (9)
+        for (int dateCol = 7; dateCol <= 9; dateCol++)
         {
             ws.Column(dateCol).Style.DateFormat.Format = "yyyy-MM-dd";
             ws.Column(dateCol).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
         }
 
-        ws.Column(9).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
         ws.Column(10).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
         ws.Column(11).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+        ws.Column(12).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
 
-        WriteTemplateHeaders(ws, SpecificRequestColumns);
+        WriteTemplateHeaders(ws, SpecificRequestColumns, applyDataValidations: false);
+
+        // Section 1: Primary Auto-Populated Rows (2..200), 1-to-1 row-aligned with Lectors rows 2..200.
+        // Row-safe formula:
+        // - Displays Lectors!A{r} immediately when Lectors!J{r} is Ya/Yes/TRUE/1
+        // - Preserves Lectors!A{r} if Lectors!J{r} is switched to Tidak while detail cells B{r}:M{r} already have data
+        // - Returns "" when blank or switched to Tidak with empty detail cells (never shifts any other rows)
+        for (int r = 2; r <= PrimaryAutoLastRow; r++)
+        {
+            ws.Cell(r, 1).FormulaA1 =
+                $"IF({LectorsSheetName}!A{r}=\"\",\"\",IF(OR({LectorsSheetName}!J{r}=TRUE,{LectorsSheetName}!J{r}=1,UPPER(TRIM({LectorsSheetName}!J{r}))=\"YA\",UPPER(TRIM({LectorsSheetName}!J{r}))=\"YES\",UPPER(TRIM({LectorsSheetName}!J{r}))=\"TRUE\",COUNTA(B{r}:M{r})>0),{LectorsSheetName}!A{r},\"\"))";
+        }
+
+        // Visual divider banner row (row 201, skipped by importer)
+        IXLRange dividerBanner = ws.Range(AdditionalRequestsDividerRow, 1, AdditionalRequestsDividerRow, SpecificRequestColumns.Length);
+        dividerBanner.Merge();
+        ws.Cell(AdditionalRequestsDividerRow, 1).Value = AdditionalRequestsBannerText;
+        dividerBanner.Style.Fill.BackgroundColor = RequiredHeaderBackground;
+        dividerBanner.Style.Font.FontColor = RequiredHeaderForeground;
+        dividerBanner.Style.Font.Bold = true;
+        dividerBanner.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
+        dividerBanner.Style.Border.TopBorder = XLBorderStyleValues.Medium;
+        dividerBanner.Style.Border.TopBorderColor = RequiredAccentBorder;
+        dividerBanner.Style.Border.BottomBorder = XLBorderStyleValues.Medium;
+        dividerBanner.Style.Border.BottomBorderColor = RequiredAccentBorder;
+        ws.Row(AdditionalRequestsDividerRow).Height = 24;
+
+        // Data validations:
+        // - Col 1 (lector_name): informational prompt on Primary rows (2..200); =SpecificRequestLectors dropdown on Additional rows (202..1000)
+        IXLDataValidation primaryLectorPrompt = ws.Range(2, 1, PrimaryAutoLastRow, 1).CreateDataValidation();
+        primaryLectorPrompt.AllowedValues = XLAllowedValues.AnyValue;
+        primaryLectorPrompt.IgnoreBlanks = true;
+        primaryLectorPrompt.ShowInputMessage = true;
+        primaryLectorPrompt.ShowErrorMessage = false;
+        primaryLectorPrompt.InputTitle = "lector_name (Otomatis Baris 2-200)";
+        primaryLectorPrompt.InputMessage =
+            "Terisi otomatis saat has_specific_request = Ya pada baris sejajar di sheet 'Lectors'. Jangan hapus rumus ini; untuk permintaan ke-2/ke-3 gunakan baris 202 ke bawah.";
+
+        ApplyColumnValidation(ws, SpecificRequestColumns[0], col: 1, startRow: AdditionalRequestsStartRow, endRow: ValidationLastRow);
+
+        // - Cols 2..13: apply validations to both Primary rows (2..200) and Additional rows (202..1000), skipping divider row 201
+        for (int i = 1; i < SpecificRequestColumns.Length; i++)
+        {
+            int col = i + 1;
+            ApplyColumnValidation(ws, SpecificRequestColumns[i], col, startRow: 2, endRow: PrimaryAutoLastRow);
+            ApplyColumnValidation(ws, SpecificRequestColumns[i], col, startRow: AdditionalRequestsStartRow, endRow: ValidationLastRow);
+        }
 
         ws.SheetView.FreezeRows(1);
         ws.Range(1, 1, 1, SpecificRequestColumns.Length).SetAutoFilter();
@@ -498,7 +566,7 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
             maxWidth: 42.0);
     }
 
-    private static void WriteTemplateHeaders(IXLWorksheet ws, ColumnSpec[] specs)
+    private static void WriteTemplateHeaders(IXLWorksheet ws, ColumnSpec[] specs, bool applyDataValidations = true)
     {
         for (int i = 0; i < specs.Length; i++)
         {
@@ -544,41 +612,54 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
                     break;
             }
 
-            IXLDataValidation validation = ws.Range(2, col, ValidationLastRow, col).CreateDataValidation();
-            validation.IgnoreBlanks = true;
-            validation.ShowInputMessage = true;
-            validation.InputTitle = spec.PromptTitle;
-            validation.InputMessage = spec.PromptMessage;
-
-            if (!string.IsNullOrWhiteSpace(spec.DropdownListFormula))
+            if (applyDataValidations)
             {
-                validation.List(spec.DropdownListFormula, inCellDropdown: true);
-                validation.ShowErrorMessage = true;
-                validation.ErrorStyle = XLErrorStyle.Warning;
-                validation.ErrorTitle = spec.DropdownErrorTitle ?? "Pilihan Tidak Valid";
-                validation.ErrorMessage = spec.DropdownErrorMessage ?? "Pilih nilai dari daftar dropdown.";
-            }
-            else if (spec.IsDateValidated)
-            {
-                validation.Date.Between(MinValidDate, MaxValidDate);
-                validation.ShowErrorMessage = true;
-                validation.ErrorStyle = XLErrorStyle.Warning;
-                validation.ErrorTitle = spec.DateErrorTitle ?? "Tanggal Tidak Valid";
-                validation.ErrorMessage = spec.DateErrorMessage ?? "Masukkan tanggal valid berformat YYYY-MM-DD.";
-            }
-            else
-            {
-                validation.AllowedValues = XLAllowedValues.AnyValue;
-                validation.ShowErrorMessage = false;
+                ApplyColumnValidation(ws, spec, col, startRow: 2, endRow: ValidationLastRow);
             }
         }
 
         ws.Row(1).Height = 28;
     }
 
+    private static void ApplyColumnValidation(
+        IXLWorksheet ws,
+        ColumnSpec spec,
+        int col,
+        int startRow,
+        int endRow)
+    {
+        IXLDataValidation validation = ws.Range(startRow, col, endRow, col).CreateDataValidation();
+        validation.IgnoreBlanks = true;
+        validation.ShowInputMessage = true;
+        validation.InputTitle = spec.PromptTitle;
+        validation.InputMessage = spec.PromptMessage;
+
+        if (!string.IsNullOrWhiteSpace(spec.DropdownListFormula))
+        {
+            validation.List(spec.DropdownListFormula, inCellDropdown: true);
+            validation.ShowErrorMessage = true;
+            validation.ErrorStyle = XLErrorStyle.Warning;
+            validation.ErrorTitle = spec.DropdownErrorTitle ?? "Pilihan Tidak Valid";
+            validation.ErrorMessage = spec.DropdownErrorMessage ?? "Pilih nilai dari daftar dropdown.";
+        }
+        else if (spec.IsDateValidated)
+        {
+            validation.Date.Between(MinValidDate, MaxValidDate);
+            validation.ShowErrorMessage = true;
+            validation.ErrorStyle = XLErrorStyle.Warning;
+            validation.ErrorTitle = spec.DateErrorTitle ?? "Tanggal Tidak Valid";
+            validation.ErrorMessage = spec.DateErrorMessage ?? "Masukkan tanggal valid berformat YYYY-MM-DD.";
+        }
+        else
+        {
+            validation.AllowedValues = XLAllowedValues.AnyValue;
+            validation.ShowErrorMessage = false;
+        }
+    }
+
     private static void BuildExamplesSheet(IXLWorksheet ws)
     {
-        IXLRange banner = ws.Range(1, 1, 1, 12);
+        IXLRange banner = ws.Range(1, 1, 1, 13);
         banner.Merge();
         ws.Cell(1, 1).Value = "Lector Tools — Contoh Pengisian Kesanggupan & Permintaan Khusus (Referensi Saja)";
         banner.Style.Fill.BackgroundColor = SectionBannerBackground;
@@ -588,7 +669,7 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
         banner.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
         ws.Row(1).Height = 30;
 
-        ws.Range(2, 1, 2, 12).Merge();
+        ws.Range(2, 1, 2, 13).Merge();
         ws.Cell(2, 1).Value = "Contoh ini hanya sebagai panduan. Isi data asli pada sheet 'Lectors' dan 'Specific Requests' (sheet 'Examples' diabaikan saat impor).";
         ws.Cell(2, 1).Style.Font.Italic = true;
         ws.Row(2).Height = 20;
@@ -616,9 +697,9 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
 
         string[][] sampleLectors =
         [
-            ["Maria", "Ya", "Tidak", "Ya", "Tidak", "Tidak", "Ya", "Tidak", "Tidak", "Ya", "Hadir: Harian Pagi & Mingguan Pagi + punya permintaan khusus"],
-            ["Andi", "Ya", "Tidak", "Tidak", "Tidak", "Ya", "Tidak", "Tidak", "Ya", "Ya", "Hadir: Kapan Saja (Harian & Mingguan) + punya izin tanggal tertentu"],
-            ["Budi", "Ya", "Tidak", "Ya", "Ya", "Tidak", "Tidak", "Ya", "Tidak", "Tidak", "Hadir: Harian Pagi & Sore, Mingguan Sore (tanpa permintaan khusus)"],
+            ["Maria", "Ya", "Tidak", "Ya", "Tidak", "Tidak", "Ya", "Tidak", "Tidak", "Ya", "Hadir: Harian Pagi & Mingguan Pagi + punya beberapa permintaan khusus (baris utama + baris tambahan 202+)"],
+            ["Andi", "Ya", "Tidak", "Tidak", "Tidak", "Ya", "Tidak", "Tidak", "Ya", "Ya", "Hadir: Kapan Saja (Harian & Mingguan) + permintaan jam pasti 06:00 & tanggal tertentu"],
+            ["Budi", "Ya", "Tidak", "Ya", "Ya", "Tidak", "Tidak", "Ya", "Tidak", "Ya", "Hadir: Harian Pagi & Sore, Mingguan Sore + hanya memilih Misa Mingguan Sabtu"],
             ["Siti", "Tidak", "Ya", "Tidak", "Ya", "Tidak", "Tidak", "Tidak", "Tidak", "Tidak", "Izin rapat: maksimal 1 Harian Sore (Mingguan boleh kosong/Tidak)"],
             ["Dedi", "Tidak", "Tidak", "Tidak", "Tidak", "Tidak", "Tidak", "Tidak", "Tidak", "Tidak", "Tidak hadir tanpa izin: 0 tugas (tidak dijadwalkan)"]
         ];
@@ -634,16 +715,16 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
             row++;
         }
 
-        // Example Specific Requests table
+        // Example Specific Requests table (13 columns including exact 'time')
         row += 2;
-        ws.Cell(row, 1).Value = "Contoh Tabel 'Specific Requests' (Hanya untuk Lektor Bertanda has_specific_request = Ya)";
+        ws.Cell(row, 1).Value = "Contoh Tabel 'Specific Requests' (Permintaan ke-1 di Baris Otomatis 2-200; Permintaan ke-2/ke-3 di Baris Tambahan 202-1000)";
         ws.Cell(row, 1).Style.Font.Bold = true;
         ws.Cell(row, 1).Style.Font.FontColor = RequiredHeaderForeground;
         row++;
 
         string[] reqHeaders =
         [
-            "lector_name", "request_mode", "mass_type", "time_period",
+            "lector_name", "request_mode", "mass_type", "time_period", "time",
             "weekly_day", "specific_date", "date_start", "date_end",
             "week_start", "week_end", "priority", "notes"
         ];
@@ -659,10 +740,16 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
         row++;
         object?[][] sampleRequests =
         [
-            ["Maria", "include", "mingguan", "pagi", "Minggu", null, null, null, null, null, 3, "Lebih memilih Misa Minggu pagi"],
-            ["Maria", "exclude", null, null, null, null, "2026-12-20", "2026-12-27", null, null, 1, "Cuti keluarga ke luar kota"],
-            ["Andi", "exclude", "mingguan", null, "Sabtu", "2026-12-12", null, null, null, null, 1, "Ada acara kantor pada Sabtu 12 Des"],
-            ["Andi", "include", "harian", "sore", null, null, null, null, 1, 2, 2, "Mengutamakan Harian Sore di Minggu 1-2"]
+            // 1. Saturday Weekly Mass only
+            ["Budi", "include", "mingguan", null, null, "Sabtu", null, null, null, null, null, 3, "Hanya mengutamakan Misa Mingguan hari Sabtu"],
+            // 2. Sunday morning Weekly Mass (Maria #1 - primary row)
+            ["Maria", "include", "mingguan", "pagi", null, "Minggu", null, null, null, null, null, 3, "Permintaan #1: Lebih memilih Misa Minggu pagi"],
+            // 3. Cannot serve during a date range (Maria #2 - additional row 202+, multi-request example)
+            ["Maria", "exclude", null, null, null, null, null, "2026-12-20", "2026-12-27", null, null, 1, "Permintaan #2 (baris 202+): Cuti keluarga ke luar kota"],
+            // 4. Exact 06:00 Daily Mass (Andi #1 - primary row)
+            ["Andi", "include", "harian", null, "06:00", null, null, null, null, null, null, 4, "Permintaan #1: Hanya bisa/mengutamakan Misa Harian jam 06:00"],
+            // 5. Particular date (Andi #2 - additional row 202+, multi-request example)
+            ["Andi", "exclude", "mingguan", null, null, "Sabtu", "2026-12-12", null, null, null, null, 1, "Permintaan #2 (baris 202+): Ada acara kantor pada Sabtu 12 Des"]
         ];
 
         foreach (object?[] req in sampleRequests)
@@ -684,9 +771,9 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
 
         ApplyReadableColumnWidths(
             ws,
-            columnCount: 12,
+            columnCount: 13,
             lastRow: row - 1,
-            minWidths: [20.0, 18.0, 18.0, 14.0, 14.0, 16.0, 14.0, 14.0, 16.0, 18.0, 22.0, 32.0],
+            minWidths: [20.0, 16.0, 14.0, 14.0, 12.0, 14.0, 16.0, 14.0, 14.0, 13.0, 13.0, 12.0, 38.0],
             maxWidth: 52.0);
     }
 
@@ -709,10 +796,10 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
 
         string[] steps =
         [
-            "1. Isi tabel 'Lectors' (satu baris per lektor): nama, status rapat bulanan (attended/excused), kesanggupan umum Misa Harian (pagi/sore/kapan_saja) dan Misa Mingguan (pagi/sore/kapan_saja), serta penanda has_specific_request.",
-            "2. Jika lektor memiliki kondisi/permintaan khusus (misalnya cuti tanggal tertentu atau preferensi hari Sabtu/Minggu), pilih has_specific_request = Ya di sheet 'Lectors'. Nama lektor tersebut otomatis muncul di dropdown 'Specific Requests.lector_name'.",
-            "3. Buka sheet 'Specific Requests' dan tambahkan satu atau beberapa baris permintaan khusus untuk lektor bertanda Ya (gunakan dropdown dan format tanggal YYYY-MM-DD). Isi kolom 'notes' agar alasan mudah ditelusuri.",
-            "4. Jangan ubah judul kolom di Baris 1 pada 'Lectors' dan 'Specific Requests'. Sheet 'Examples' dan 'Instructions' boleh dibiarkan (otomatis diabaikan saat impor).",
+            "1. Isi tabel 'Lectors' (satu baris per lektor, baris 2-200 untuk auto-populate): nama, status rapat bulanan (attended/excused), kesanggupan umum Misa Harian (pagi/sore/kapan_saja) dan Misa Mingguan (pagi/sore/kapan_saja), serta penanda has_specific_request.",
+            "2. Jika lektor memiliki kondisi/permintaan khusus, pilih has_specific_request = Ya di sheet 'Lectors'. Nama lektor tersebut OTOMATIS muncul pada baris sejajar (baris 2-200) di sheet 'Specific Requests' tanpa menggeser baris lektor lain.",
+            "3. Buka sheet 'Specific Requests' dan lengkapi detail permintaan (request_mode, mass_type, time_period atau jam pasti 'time' HH:mm, weekly_day, specific_date, rentang tanggal, notes). Untuk permintaan ke-2, ke-3, dst. bagi lektor yang sama, gunakan bagian 'PERMINTAAN TAMBAHAN' di baris 202-1000 dengan memilih nama dari dropdown.",
+            "4. Jangan ubah judul kolom di Baris 1 atau hapus rumus otomatis pada Kolom A (baris 2-200). Jika has_specific_request diubah dari Ya ke Tidak saat detail sudah terisi, nama dan data tetap aman di baris tersebut (tidak bergeser/hilang) dan akan ditandai peringatan saat impor.",
             "5. Simpan file .xlsx, buka Schedule Generator di Lector Tools, klik 'Import Input Workbook (.xlsx)', periksa tab Availability, Specific Requests, dan Validation & Warnings, lalu ekspor jadwal."
         ];
 
@@ -811,8 +898,9 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
             "• Status Rapat Bulanan: Hadir (Ya, Tidak) => min 1 Harian + min 1 Mingguan. Izin (Tidak, Ya) => maks 1 Harian, 0 Mingguan. Tidak Hadir (Tidak, Tidak) => 0 tugas. Keduanya Ya => ditolak.",
             "• Kesanggupan Umum (General Availability): Periode yang TIDAK dipilih pada sheet 'Lectors' dianggap tidak bersedia (batasan keras). Lektor Hadir wajib memilih minimal satu opsi Harian dan satu opsi Mingguan; lektor Izin wajib memilih minimal satu opsi Harian (Mingguan boleh kosong).",
             "• Kapan Saja: Memilih 'harian_kapan_saja = Ya' atau 'mingguan_kapan_saja = Ya' berarti bersedia semua jam untuk jenis Misa tersebut (pemilihan pagi/sore bersamaan tetap sah dan tidak error).",
-            "• Interaksi dengan Specific Requests: 'exclude' memperketat pengecualian (batasan keras). 'include' menambah prioritas pada slot yang sesuai Kesanggupan Umum dan tidak menimpa ketidaktersediaan umum (jika bertentangan, sistem menampilkan peringatan diagnostik).",
-            "• Penanda has_specific_request: Lektor bertanda Ya yang belum memiliki baris di 'Specific Requests' (atau sebaliknya) akan ditandai sebagai peringatan agar koordinator dapat melengkapinya.",
+            "• Tata Letak 2 Bagian di 'Specific Requests': Baris 2-200 sejajar 1-ke-1 dengan 'Lectors' (kapasitas auto-populate hingga 199 lektor). Baris 201 adalah pembatas visual (diabaikan saat impor). Baris 202-1000 memakai dropdown =SpecificRequestLectors untuk permintaan ke-2, ke-3, dst. bagi lektor yang sama.",
+            "• Aman Saat Ya -> Tidak & Baris Kosong: Mengubah has_specific_request dari Ya ke Tidak tidak pernah menggeser baris lain; jika detail sudah terisi, nama tetap tampil dan sistem memberi peringatan SpecificRequestFlagMismatch. Jika Ya dipilih namun detail masih kosong, impor tetap berjalan dengan peringatan IncompleteSpecificRequest.",
+            "• Jam Pasti ('time') vs Periode ('time_period') & Catatan 16:30 vs 17:30: Kolom 'time' mencocokkan jam pasti HH:mm (misal 06:00, 16:30, 18:30). Jika keduanya diisi, jam harus konsisten dengan periode. Catatan penting: Misa Harian sore adalah 17:30 (bukan 16:30); 16:30 adalah Misa Mingguan sore (Sabtu/Minggu). Memasangkan harian + sore + 16:30 akan ditolak dengan pesan error yang jelas.",
             "• Jam Misa Paroki: Harian (1 lektor/slot) = Sen-Jum 05:30, 06:00, 17:30 + Sab 05:30, 06:00 (pagi: 05:30, 06:00 | sore: 17:30). Mingguan (2 lektor berbeda/slot) = Sab 16:30, 18:30 + Min 07:00, 09:00, 16:30, 18:30 (pagi: 07:00, 09:00 | sore: 16:30, 18:30)."
         ];
 

@@ -284,6 +284,27 @@ public sealed class ExcelSchedulerInputReader : ISchedulerInputReader
                 continue;
             }
 
+            // Skip visual section divider banner row (e.g., row 201 separating primary auto-populated rows from additional rows)
+            if (IsSectionDividerRow(
+                lectorName,
+                requestId,
+                requestMode,
+                priority,
+                weekStart,
+                weekEnd,
+                dateStart,
+                dateEnd,
+                dayOfWeek,
+                time,
+                timePeriod,
+                massType,
+                weeklyDay,
+                specificDate,
+                notes))
+            {
+                continue;
+            }
+
             rows.Add(new RawRequestInputRow
             {
                 SourceRowNumber = r,
@@ -343,6 +364,50 @@ public sealed class ExcelSchedulerInputReader : ISchedulerInputReader
         return map;
     }
 
+    private static bool IsSectionDividerRow(
+        string? lectorName,
+        string? requestId,
+        string? requestMode,
+        string? priority,
+        string? weekStart,
+        string? weekEnd,
+        string? dateStart,
+        string? dateEnd,
+        string? dayOfWeek,
+        string? time,
+        string? timePeriod,
+        string? massType,
+        string? weeklyDay,
+        string? specificDate,
+        string? notes)
+    {
+        if (string.IsNullOrWhiteSpace(lectorName))
+        {
+            return false;
+        }
+
+        string trimmed = lectorName.Trim();
+        if (!trimmed.StartsWith(ExcelSchedulerTemplateGenerator.AdditionalRequestsBannerPrefix, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return string.IsNullOrWhiteSpace(requestId) &&
+               string.IsNullOrWhiteSpace(requestMode) &&
+               string.IsNullOrWhiteSpace(priority) &&
+               string.IsNullOrWhiteSpace(weekStart) &&
+               string.IsNullOrWhiteSpace(weekEnd) &&
+               string.IsNullOrWhiteSpace(dateStart) &&
+               string.IsNullOrWhiteSpace(dateEnd) &&
+               string.IsNullOrWhiteSpace(dayOfWeek) &&
+               string.IsNullOrWhiteSpace(time) &&
+               string.IsNullOrWhiteSpace(timePeriod) &&
+               string.IsNullOrWhiteSpace(massType) &&
+               string.IsNullOrWhiteSpace(weeklyDay) &&
+               string.IsNullOrWhiteSpace(specificDate) &&
+               string.IsNullOrWhiteSpace(notes);
+    }
+
     private enum CellValueKind
     {
         Standard,
@@ -363,46 +428,74 @@ public sealed class ExcelSchedulerInputReader : ISchedulerInputReader
         }
 
         IXLCell cell = row.Cell(colNum);
-        if (cell.IsEmpty())
+        if (!cell.HasFormula && cell.IsEmpty())
+        {
+            return null;
+        }
+
+        XLCellValue value = ResolveCellValue(cell);
+        if (value.IsBlank)
+        {
+            return null;
+        }
+
+        if (value.IsText && string.IsNullOrWhiteSpace(value.GetText()))
         {
             return null;
         }
 
         return kind switch
         {
-            CellValueKind.Date => ExtractDateCell(cell),
-            CellValueKind.Time => ExtractTimeCell(cell),
-            CellValueKind.Boolean => ExtractBooleanOrStandardCell(cell),
-            _ => ExtractBooleanOrStandardCell(cell)
+            CellValueKind.Date => ExtractDateCell(cell, value),
+            CellValueKind.Time => ExtractTimeCell(cell, value),
+            CellValueKind.Boolean => ExtractBooleanOrStandardCell(cell, value),
+            _ => ExtractBooleanOrStandardCell(cell, value)
         };
     }
 
-    private static string ExtractDateCell(IXLCell cell)
+    private static XLCellValue ResolveCellValue(IXLCell cell)
     {
-        if (cell.DataType == XLDataType.DateTime)
+        if (!cell.HasFormula)
         {
-            return cell.GetDateTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            return cell.Value;
         }
 
-        if (cell.DataType == XLDataType.Number)
+        try
         {
-            double serial = cell.GetDouble();
+            return cell.Value;
+        }
+        catch
+        {
+            return cell.CachedValue;
+        }
+    }
+
+    private static string ExtractDateCell(IXLCell cell, XLCellValue value)
+    {
+        if (value.IsDateTime)
+        {
+            return value.GetDateTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        }
+
+        if (value.IsNumber)
+        {
+            double serial = value.GetNumber();
             if (serial >= 1.0 && serial < 2958465.0)
             {
                 return DateTime.FromOADate(serial).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             }
         }
 
-        return cell.DataType == XLDataType.Text
-            ? cell.GetString()
+        return value.IsText
+            ? value.GetText()
             : cell.GetFormattedString();
     }
 
-    private static string ExtractTimeCell(IXLCell cell)
+    private static string ExtractTimeCell(IXLCell cell, XLCellValue value)
     {
-        if (cell.DataType == XLDataType.TimeSpan)
+        if (value.IsTimeSpan)
         {
-            TimeSpan ts = cell.GetTimeSpan();
+            TimeSpan ts = value.GetTimeSpan();
             if (ts >= TimeSpan.Zero && ts < TimeSpan.FromDays(1))
             {
                 TimeSpan rounded = TimeSpan.FromSeconds(Math.Round(ts.TotalSeconds));
@@ -412,14 +505,14 @@ public sealed class ExcelSchedulerInputReader : ISchedulerInputReader
             return cell.GetFormattedString();
         }
 
-        if (cell.DataType == XLDataType.DateTime)
+        if (value.IsDateTime)
         {
-            return cell.GetDateTime().ToString("HH:mm", CultureInfo.InvariantCulture);
+            return value.GetDateTime().ToString("HH:mm", CultureInfo.InvariantCulture);
         }
 
-        if (cell.DataType == XLDataType.Number)
+        if (value.IsNumber)
         {
-            double val = cell.GetDouble();
+            double val = value.GetNumber();
             if (val >= 0.0 && val < 1.0)
             {
                 TimeSpan rounded = TimeSpan.FromSeconds(Math.Round(val * 86400.0));
@@ -430,20 +523,20 @@ public sealed class ExcelSchedulerInputReader : ISchedulerInputReader
             }
         }
 
-        return cell.DataType == XLDataType.Text
-            ? cell.GetString()
+        return value.IsText
+            ? value.GetText()
             : cell.GetFormattedString();
     }
 
-    private static string ExtractBooleanOrStandardCell(IXLCell cell)
+    private static string ExtractBooleanOrStandardCell(IXLCell cell, XLCellValue value)
     {
-        if (cell.DataType == XLDataType.Boolean)
+        if (value.IsBoolean)
         {
-            return cell.GetBoolean() ? "true" : "false";
+            return value.GetBoolean() ? "true" : "false";
         }
 
-        return cell.DataType == XLDataType.Text
-            ? cell.GetString()
+        return value.IsText
+            ? value.GetText()
             : cell.GetFormattedString();
     }
 }
