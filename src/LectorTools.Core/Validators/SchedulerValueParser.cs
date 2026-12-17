@@ -116,6 +116,13 @@ public static class SchedulerValueParser
         return TryParseBoolean(raw, out value);
     }
 
+    /// <summary>
+    /// Returns true when the cell value is blank/whitespace or a recognized false token
+    /// (e.g., Tidak, No, false, 0). Returns false for true tokens or unrecognized non-empty text.
+    /// </summary>
+    public static bool IsBlankOrFalse(string? raw) =>
+        TryParseOptionalBoolean(raw, out bool value) && !value;
+
     public static bool TryParseRequestMode(string? raw, out RequestMode mode)
     {
         mode = RequestMode.Include;

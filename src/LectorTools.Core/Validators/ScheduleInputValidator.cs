@@ -160,29 +160,25 @@ public sealed class ScheduleInputValidator : ISchedulerInputValidator
                 }
             }
 
-            // 3. Validate attended_monthly_meeting (required boolean)
-            if (!TryParseBoolean(raw.AttendedMonthlyMeeting, out bool attended))
+            // 3. Validate attended_monthly_meeting (defaults to false / Tidak when blank)
+            if (!SchedulerValueParser.TryParseOptionalBoolean(raw.AttendedMonthlyMeeting, out bool attended))
             {
                 errors.Add(new ScheduleValidationError(
                     LectorsSheetName,
                     rowNum,
                     "attended_monthly_meeting",
-                    string.IsNullOrWhiteSpace(raw.AttendedMonthlyMeeting)
-                        ? "Missing required 'attended_monthly_meeting' value (expected Ya/Tidak or true/false)."
-                        : $"Invalid 'attended_monthly_meeting' value '{raw.AttendedMonthlyMeeting}'. Expected Ya/Tidak, Yes/No, or true/false."));
+                    $"Invalid 'attended_monthly_meeting' value '{raw.AttendedMonthlyMeeting}'. Expected Ya/Tidak, Yes/No, true/false, or blank (defaults to Tidak)."));
                 rowValid = false;
             }
 
-            // 4. Validate excused_monthly_meeting (required boolean)
-            if (!TryParseBoolean(raw.ExcusedMonthlyMeeting, out bool excused))
+            // 4. Validate excused_monthly_meeting (defaults to false / Tidak when blank)
+            if (!SchedulerValueParser.TryParseOptionalBoolean(raw.ExcusedMonthlyMeeting, out bool excused))
             {
                 errors.Add(new ScheduleValidationError(
                     LectorsSheetName,
                     rowNum,
                     "excused_monthly_meeting",
-                    string.IsNullOrWhiteSpace(raw.ExcusedMonthlyMeeting)
-                        ? "Missing required 'excused_monthly_meeting' value (expected Ya/Tidak or true/false)."
-                        : $"Invalid 'excused_monthly_meeting' value '{raw.ExcusedMonthlyMeeting}'. Expected Ya/Tidak, Yes/No, or true/false."));
+                    $"Invalid 'excused_monthly_meeting' value '{raw.ExcusedMonthlyMeeting}'. Expected Ya/Tidak, Yes/No, true/false, or blank (defaults to Tidak)."));
                 rowValid = false;
             }
 
