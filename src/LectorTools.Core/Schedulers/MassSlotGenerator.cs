@@ -13,6 +13,16 @@ public static class MassSlotGenerator
     private static readonly string[] SaturdayWeeklyTimes = ["16:30", "18:30"];
     private static readonly string[] SundayWeeklyTimes = ["07:00", "09:00", "16:30", "18:30"];
 
+    // 2026-01-05 is a Monday; generating 1 week covers Monday..Sunday (17 Daily + 6 Weekly = 23 canonical slots).
+    private static readonly IReadOnlyList<MassSlot> CanonicalWeeklySlots =
+        GenerateSlots(ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 1, 5), 1));
+
+    /// <summary>
+    /// Returns the canonical 7-day set of Mass slots (Monday through Sunday)
+    /// defined by the parish schedule.
+    /// </summary>
+    public static IReadOnlyList<MassSlot> GetCanonicalWeeklySlots() => CanonicalWeeklySlots;
+
     /// <summary>
     /// Resolves the inclusive start and end dates for a cycle configuration.
     /// </summary>

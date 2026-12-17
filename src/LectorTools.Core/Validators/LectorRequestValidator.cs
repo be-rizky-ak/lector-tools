@@ -93,17 +93,17 @@ public sealed class LectorRequestValidator
             rowValid = false;
         }
 
-        // 3. priority (optional integer >= 1, default 1)
+        // 3. priority (optional: 'normal' = 1, 'high' = 3, or positive integer >= 1; default 1)
         int priority = 1;
         if (!string.IsNullOrWhiteSpace(raw.Priority))
         {
-            if (!SchedulerValueParser.TryParsePositiveInt(raw.Priority, out int parsedPriority))
+            if (!SchedulerValueParser.TryParsePriority(raw.Priority, out int parsedPriority))
             {
                 errors.Add(new ScheduleValidationError(
                     sheetName,
                     rowNum,
                     "priority",
-                    $"Invalid 'priority' value '{raw.Priority}'. Expected a positive integer (1 or higher) or blank."));
+                    $"Invalid 'priority' value '{raw.Priority}'. Expected 'normal', 'high', a positive integer (1 or higher), or blank."));
                 rowValid = false;
             }
             else
@@ -165,8 +165,9 @@ public sealed class LectorRequestValidator
             }
         }
 
-        // 6. day_of_week (optional Indonesian or English day name)
+        // 6. day_of_week (optional Indonesian Senin-Minggu or English Monday-Sunday day name)
         DayOfWeek? dayOfWeek = null;
+        bool dayOfWeekValid = true;
         if (!string.IsNullOrWhiteSpace(raw.DayOfWeek))
         {
             if (!SchedulerValueParser.TryParseDayOfWeek(raw.DayOfWeek, out DayOfWeek parsedDay))
@@ -177,6 +178,7 @@ public sealed class LectorRequestValidator
                     "day_of_week",
                     $"Invalid 'day_of_week' value '{raw.DayOfWeek}'. Expected Indonesian (Senin-Minggu) or English (Monday-Sunday) day name."));
                 rowValid = false;
+                dayOfWeekValid = false;
             }
             else
             {
@@ -186,6 +188,7 @@ public sealed class LectorRequestValidator
 
         // 7. time (optional 24-hour HH:mm)
         string? normalizedTime = null;
+        bool timeValid = true;
         if (!string.IsNullOrWhiteSpace(raw.Time))
         {
             if (!SlotValueParser.TryNormalizeTime(raw.Time, out string parsedTime))
@@ -196,6 +199,7 @@ public sealed class LectorRequestValidator
                     "time",
                     $"Invalid 'time' value '{raw.Time}'. Expected 24-hour HH:mm format (e.g., 05:30, 07:00, 18:30)."));
                 rowValid = false;
+                timeValid = false;
             }
             else
             {
@@ -227,6 +231,7 @@ public sealed class LectorRequestValidator
         // 9. time_period (optional: pagi / morning | sore)
         MassTimePeriod? timePeriod = null;
         string? rawTimePeriod = null;
+        bool timePeriodValid = true;
         if (!string.IsNullOrWhiteSpace(raw.TimePeriod))
         {
             rawTimePeriod = raw.TimePeriod.Trim();
@@ -238,6 +243,7 @@ public sealed class LectorRequestValidator
                     "time_period",
                     $"Invalid 'time_period' value '{rawTimePeriod}'. Expected 'pagi' (or 'morning') or 'sore', or leave blank."));
                 rowValid = false;
+                timePeriodValid = false;
             }
             else
             {
@@ -246,6 +252,7 @@ public sealed class LectorRequestValidator
         }
 
         // 10. Consistency check when both exact 'time' and 'time_period' are specified
+        bool timeAndPeriodConsistent = true;
         if (normalizedTime is not null && timePeriod.HasValue && massTypeValid)
         {
             if (!_periodMapping.IsTimeConsistentWithPeriod(normalizedTime, timePeriod.Value, massType))
@@ -257,12 +264,16 @@ public sealed class LectorRequestValidator
 
                 errors.Add(new ScheduleValidationError(sheetName, rowNum, "time_period", message));
                 rowValid = false;
+                timeAndPeriodConsistent = false;
             }
         }
 
-        // 11. weekly_day (optional: Sabtu | Minggu; only applicable to Weekly Mass 'mingguan')
+        // 11. Legacy weekly_day (optional: Sabtu | Minggu; mapped into unified day_of_week for backward compatibility)
         WeeklyMassDay? weeklyDay = null;
         string? rawWeeklyDay = null;
+        bool weeklyDayValid = true;
+        bool hasDayWeeklyConflict = false;
+        bool hasWeeklyHarianConflict = false;
         if (!string.IsNullOrWhiteSpace(raw.WeeklyDay))
         {
             rawWeeklyDay = raw.WeeklyDay.Trim();
@@ -274,6 +285,7 @@ public sealed class LectorRequestValidator
                     "weekly_day",
                     $"Invalid 'weekly_day' value '{rawWeeklyDay}'. Expected 'Sabtu' or 'Minggu', or leave blank."));
                 rowValid = false;
+                weeklyDayValid = false;
             }
             else
             {
@@ -289,6 +301,69 @@ public sealed class LectorRequestValidator
                 "weekly_day",
                 "'weekly_day' is only applicable to Weekly Mass ('mingguan') and cannot be used when 'mass_type' is 'harian'."));
             rowValid = false;
+            hasWeeklyHarianConflict = true;
+        }
+
+        if (weeklyDay.HasValue)
+        {
+            DayOfWeek weeklyAsDayOfWeek = weeklyDay.Value == WeeklyMassDay.Sabtu
+                ? DayOfWeek.Saturday
+                : DayOfWeek.Sunday;
+
+            if (dayOfWeek.HasValue)
+            {
+                if (dayOfWeek.Value != weeklyAsDayOfWeek)
+                {
+                    errors.Add(new ScheduleValidationError(
+                        sheetName,
+                        rowNum,
+                        "day_of_week",
+                        $"Conflicting 'day_of_week' ('{MassSlotGenerator.GetIndonesianDayName(dayOfWeek.Value)}') and legacy 'weekly_day' ('{rawWeeklyDay}') on the same row. Use only 'day_of_week' or ensure both refer to the same day."));
+                    rowValid = false;
+                    hasDayWeeklyConflict = true;
+                }
+            }
+            else
+            {
+                dayOfWeek = weeklyAsDayOfWeek;
+            }
+        }
+
+        // 12. Check day_of_week vs specific_date weekday consistency
+        if (dayOfWeek.HasValue && specificDate.HasValue && dayOfWeekValid && !hasDayWeeklyConflict)
+        {
+            if (specificDate.Value.DayOfWeek != dayOfWeek.Value)
+            {
+                errors.Add(new ScheduleValidationError(
+                    sheetName,
+                    rowNum,
+                    "day_of_week",
+                    $"Conflicting 'day_of_week' ('{MassSlotGenerator.GetIndonesianDayName(dayOfWeek.Value)}') and 'specific_date' ('{specificDate.Value:yyyy-MM-dd}', which is {MassSlotGenerator.GetIndonesianDayName(specificDate.Value.DayOfWeek)})."));
+                rowValid = false;
+            }
+        }
+
+        // 13. Check impossible day_of_week + mass_type / time_period / time combinations against actual MassSlotGenerator slots
+        if (dayOfWeek.HasValue &&
+            dayOfWeekValid &&
+            weeklyDayValid &&
+            massTypeValid &&
+            timePeriodValid &&
+            timeValid &&
+            timeAndPeriodConsistent &&
+            !hasDayWeeklyConflict &&
+            !hasWeeklyHarianConflict)
+        {
+            ValidateDayOfWeekSlotFeasibility(
+                dayOfWeek.Value,
+                massType,
+                weeklyDay,
+                timePeriod,
+                normalizedTime,
+                sheetName,
+                rowNum,
+                errors,
+                ref rowValid);
         }
 
         if (!rowValid)
@@ -319,7 +394,7 @@ public sealed class LectorRequestValidator
             Notes = notes
         };
 
-        // 12. Check for conflicts between an 'include' request and the lector's General Availability
+        // 14. Check for conflicts between an 'include' request and the lector's General Availability
         if (lectorProfile is not null &&
             validated.Mode == RequestMode.Include &&
             lectorProfile.GeneralAvailability.HasAvailabilityData)
@@ -330,6 +405,95 @@ public sealed class LectorRequestValidator
         return validated;
     }
 
+    private void ValidateDayOfWeekSlotFeasibility(
+        DayOfWeek dayOfWeek,
+        MassType? massType,
+        WeeklyMassDay? weeklyDay,
+        MassTimePeriod? timePeriod,
+        string? normalizedTime,
+        string sheetName,
+        int rowNum,
+        List<ScheduleValidationError> errors,
+        ref bool rowValid)
+    {
+        IReadOnlyList<MassSlot> canonicalSlots = MassSlotGenerator.GetCanonicalWeeklySlots();
+        string indonesianDay = MassSlotGenerator.GetIndonesianDayName(dayOfWeek);
+
+        // First check whether the (day_of_week, mass_type) pair itself has any slots
+        if (massType.HasValue)
+        {
+            bool hasDayAndMassType = canonicalSlots.Any(s =>
+                s.DayOfWeek == dayOfWeek && s.MassType == massType.Value);
+
+            if (!hasDayAndMassType)
+            {
+                string message = massType.Value == MassType.Mingguan
+                    ? $"Invalid combination: no Weekly Mass ('mingguan') slots exist on '{indonesianDay}'. Weekly Mass is only held on Sabtu and Minggu."
+                    : $"Invalid combination: no Daily Mass ('harian') slots exist on '{indonesianDay}'. Daily Mass is only held on Senin through Sabtu.";
+
+                errors.Add(new ScheduleValidationError(sheetName, rowNum, "day_of_week", message));
+                rowValid = false;
+                return;
+            }
+        }
+
+        // Next check whether the full (day_of_week, mass_type, weekly_day, time_period, time) combination matches at least one slot
+        bool hasAnyMatchingSlot = canonicalSlots.Any(s =>
+            MassSlotMatcher.MatchesDayOfWeek(s, dayOfWeek) &&
+            MassSlotMatcher.MatchesMassType(s, massType) &&
+            MassSlotMatcher.MatchesWeeklyDay(s, weeklyDay) &&
+            MassSlotMatcher.MatchesTimePeriod(s, timePeriod, _periodMapping) &&
+            MassSlotMatcher.MatchesExactTime(s, normalizedTime));
+
+        if (!hasAnyMatchingSlot)
+        {
+            List<MassSlot> daySlots = canonicalSlots
+                .Where(s =>
+                    MassSlotMatcher.MatchesDayOfWeek(s, dayOfWeek) &&
+                    MassSlotMatcher.MatchesMassType(s, massType) &&
+                    MassSlotMatcher.MatchesWeeklyDay(s, weeklyDay))
+                .ToList();
+
+            string availableDescription = daySlots.Count > 0
+                ? string.Join(", ", daySlots.Select(s =>
+                    massType.HasValue || weeklyDay.HasValue
+                        ? s.Time
+                        : $"{s.Time} ({s.MassType.ToString().ToLowerInvariant()})"))
+                : "none";
+
+            var filterParts = new List<string>();
+            if (massType.HasValue)
+            {
+                filterParts.Add($"mass_type '{massType.Value.ToString().ToLowerInvariant()}'");
+            }
+
+            if (timePeriod.HasValue)
+            {
+                filterParts.Add($"time_period '{MassTimePeriodMapping.ToCanonicalToken(timePeriod.Value)}'");
+            }
+
+            if (normalizedTime is not null)
+            {
+                filterParts.Add($"time '{normalizedTime}'");
+            }
+
+            string fieldName = normalizedTime is not null
+                ? "time"
+                : (timePeriod.HasValue ? "time_period" : "day_of_week");
+
+            string scopeLabel = massType.HasValue
+                ? $"'{massType.Value.ToString().ToLowerInvariant()}' slots"
+                : (weeklyDay.HasValue ? "'mingguan' slots" : "slots");
+
+            errors.Add(new ScheduleValidationError(
+                sheetName,
+                rowNum,
+                fieldName,
+                $"Invalid combination: no Mass slots exist on '{indonesianDay}' matching {string.Join(" and ", filterParts)}. Available {scopeLabel} on {indonesianDay} are: {availableDescription}."));
+            rowValid = false;
+        }
+    }
+
     private void CheckIncludeAvailabilityConflict(
         LectorProfile lector,
         LectorRequest request,
@@ -337,7 +501,15 @@ public sealed class LectorRequestValidator
         List<ScheduleWarning> warnings)
     {
         LectorGeneralAvailability availability = lector.GeneralAvailability;
-        MassType? effectiveMassType = request.MassType ?? (request.WeeklyDay.HasValue ? MassType.Mingguan : null);
+        MassType? effectiveMassType = request.MassType
+            ?? (request.WeeklyDay.HasValue
+                ? MassType.Mingguan
+                : request.DayOfWeek switch
+                {
+                    DayOfWeek.Sunday => MassType.Mingguan,
+                    DayOfWeek.Monday or DayOfWeek.Tuesday or DayOfWeek.Wednesday or DayOfWeek.Thursday or DayOfWeek.Friday => MassType.Harian,
+                    _ => null
+                });
 
         // Check time_period conflict
         if (request.TimePeriod.HasValue)

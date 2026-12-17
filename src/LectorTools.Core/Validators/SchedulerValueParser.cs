@@ -53,6 +53,30 @@ public static class SchedulerValueParser
         return int.TryParse(raw.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out value) && value > 0;
     }
 
+    public static bool TryParsePriority(string? raw, out int priority)
+    {
+        priority = 1;
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return false;
+        }
+
+        string trimmed = raw.Trim();
+        if (trimmed.Equals("normal", StringComparison.OrdinalIgnoreCase))
+        {
+            priority = 1;
+            return true;
+        }
+
+        if (trimmed.Equals("high", StringComparison.OrdinalIgnoreCase))
+        {
+            priority = 3;
+            return true;
+        }
+
+        return TryParsePositiveInt(trimmed, out priority);
+    }
+
     public static bool TryParseBoolean(string? raw, out bool value)
     {
         value = false;
