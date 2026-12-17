@@ -771,7 +771,7 @@ internal sealed class ScheduleGeneratorForm : Form
                 string massTypeText = req.MassType.HasValue
                     ? req.MassType.Value.ToString().ToLowerInvariant()
                     : "Any";
-                string weeklyDayText = FormatRequestWeeklyDay(req);
+                string dayOfWeekText = FormatRequestDayOfWeek(req);
                 string specificDateText = req.SpecificDate.HasValue
                     ? req.SpecificDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
                     : "—";
@@ -787,7 +787,7 @@ internal sealed class ScheduleGeneratorForm : Form
                     modeText,
                     priorityText,
                     massTypeText,
-                    weeklyDayText,
+                    dayOfWeekText,
                     specificDateText,
                     periodText,
                     exactTimeText,
@@ -1180,12 +1180,12 @@ internal sealed class ScheduleGeneratorForm : Form
         grid.Columns.Add("Mode", "Mode");
         grid.Columns.Add("Priority", "Priority");
         grid.Columns.Add("MassType", "Mass Type");
-        grid.Columns.Add("WeeklyDay", "Weekly Day");
+        grid.Columns.Add("DayOfWeek", "Day of Week");
         grid.Columns.Add("SpecificDate", "Specific Date");
         grid.Columns.Add("TimePeriod", "Time Period");
         grid.Columns.Add("Time", "Time");
         grid.Columns.Add("EffectiveTimes", "Effective Time Window");
-        grid.Columns.Add("OtherFilters", "Day / Range / Weeks");
+        grid.Columns.Add("OtherFilters", "Date Range / Weeks");
         grid.Columns.Add("Notes", "Notes");
 
         grid.Columns[0].FillWeight = 4;
@@ -1202,14 +1202,19 @@ internal sealed class ScheduleGeneratorForm : Form
         grid.Columns[11].FillWeight = 16;
     }
 
-    private static string FormatRequestWeeklyDay(LectorRequest req)
+    private static string FormatRequestDayOfWeek(LectorRequest req)
     {
-        if (!req.WeeklyDay.HasValue)
+        if (req.DayOfWeek.HasValue)
         {
-            return "—";
+            return MassSlotGenerator.GetIndonesianDayName(req.DayOfWeek.Value);
         }
 
-        return req.WeeklyDay.Value == WeeklyMassDay.Sabtu ? "Sabtu" : "Minggu";
+        if (req.WeeklyDay.HasValue)
+        {
+            return req.WeeklyDay.Value == WeeklyMassDay.Sabtu ? "Sabtu" : "Minggu";
+        }
+
+        return "—";
     }
 
     private static string FormatRequestTimePeriod(LectorRequest req)
@@ -1250,11 +1255,6 @@ internal sealed class ScheduleGeneratorForm : Form
         if (!string.IsNullOrWhiteSpace(req.RequestId))
         {
             parts.Add($"ID:{req.RequestId}");
-        }
-
-        if (req.DayOfWeek.HasValue)
-        {
-            parts.Add(MassSlotGenerator.GetIndonesianDayName(req.DayOfWeek.Value));
         }
 
         if (req.DateStart.HasValue || req.DateEnd.HasValue)
