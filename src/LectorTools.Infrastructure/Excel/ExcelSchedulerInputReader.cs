@@ -163,6 +163,7 @@ public sealed class ExcelSchedulerInputReader : ISchedulerInputReader
             string? name = GetCellString(xlRow, colMap, "name", CellValueKind.Standard);
             string? attended = GetCellString(xlRow, colMap, "attended_monthly_meeting", CellValueKind.Boolean);
             string? excused = GetCellString(xlRow, colMap, "excused_monthly_meeting", CellValueKind.Boolean);
+            string? sedangCuti = GetCellString(xlRow, colMap, "sedang_cuti", CellValueKind.Boolean);
 
             string? harianPagi = GetCellString(xlRow, colMap, "harian_pagi", CellValueKind.Boolean);
             string? harianSore = GetCellString(xlRow, colMap, "harian_sore", CellValueKind.Boolean);
@@ -174,12 +175,14 @@ public sealed class ExcelSchedulerInputReader : ISchedulerInputReader
                 ?? GetCellString(xlRow, colMap, "has_specific_requests", CellValueKind.Boolean);
 
             // Skip unused template rows where lector_id & name are blank and all boolean columns
-            // are blank or 'Tidak'/false (supports both blank-by-default templates and legacy pre-filled rows).
-            // Blank-name rows containing non-default values (e.g., 'Ya' or invalid text) are still passed to validation.
+            // (including sedang_cuti) are blank or 'Tidak'/false (supports both blank-by-default templates
+            // and legacy pre-filled rows). Blank-name rows containing non-default values (e.g., 'Ya' or
+            // invalid text) are still passed to validation.
             if (string.IsNullOrWhiteSpace(lectorId) &&
                 string.IsNullOrWhiteSpace(name) &&
                 SchedulerValueParser.IsBlankOrFalse(attended) &&
                 SchedulerValueParser.IsBlankOrFalse(excused) &&
+                SchedulerValueParser.IsBlankOrFalse(sedangCuti) &&
                 SchedulerValueParser.IsBlankOrFalse(harianPagi) &&
                 SchedulerValueParser.IsBlankOrFalse(harianSore) &&
                 SchedulerValueParser.IsBlankOrFalse(harianKapanSaja) &&
@@ -198,6 +201,7 @@ public sealed class ExcelSchedulerInputReader : ISchedulerInputReader
                 Name = name,
                 AttendedMonthlyMeeting = attended,
                 ExcusedMonthlyMeeting = excused,
+                SedangCuti = sedangCuti,
                 HarianPagi = harianPagi,
                 HarianSore = harianSore,
                 HarianKapanSaja = harianKapanSaja,
