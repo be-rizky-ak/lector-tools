@@ -55,9 +55,12 @@ internal sealed class ScheduleGeneratorForm : Form
     private readonly Label _lectorsMetricLabel;
     private readonly Label _requestsMetricLabel;
     private readonly Label _assignmentsMetricLabel;
+    private readonly Label _balanceMetricLabel;
     private readonly Label _statusMetricLabel;
     private readonly Panel _bannerPanel;
     private readonly Label _bannerLabel;
+    private readonly Panel _summaryBalancePanel;
+    private readonly Label _summaryBalanceLabel;
 
     // Tabs & Grids
     private readonly TabControl _tabControl;
@@ -285,12 +288,13 @@ internal sealed class ScheduleGeneratorForm : Form
         {
             Dock = DockStyle.Top,
             AutoSize = true,
-            ColumnCount = 4,
+            ColumnCount = 5,
             RowCount = 1,
             BackColor = Color.White,
             Padding = new Padding(14, 8, 14, 8),
             Margin = new Padding(0, 0, 0, 10)
         };
+        metricsBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         metricsBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         metricsBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         metricsBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -305,13 +309,17 @@ internal sealed class ScheduleGeneratorForm : Form
         (Panel assignCard, Label assignVal) = CreateMetricItem("Coverage:", "—");
         _assignmentsMetricLabel = assignVal;
 
+        (Panel balanceCard, Label balanceVal) = CreateMetricItem("Workload Balance:", "—");
+        _balanceMetricLabel = balanceVal;
+
         (Panel statusCard, Label statusVal) = CreateMetricItem("Status:", "Awaiting Import");
         _statusMetricLabel = statusVal;
 
         metricsBar.Controls.Add(lectorsCard, 0, 0);
         metricsBar.Controls.Add(reqsCard, 1, 0);
         metricsBar.Controls.Add(assignCard, 2, 0);
-        metricsBar.Controls.Add(statusCard, 3, 0);
+        metricsBar.Controls.Add(balanceCard, 3, 0);
+        metricsBar.Controls.Add(statusCard, 4, 0);
 
         // 4. Diagnostics Banner (hidden unless validation errors or warnings exist)
         _bannerPanel = new Panel
@@ -363,7 +371,38 @@ internal sealed class ScheduleGeneratorForm : Form
 
         _dailyTab.Controls.Add(_dailyGrid);
         _weeklyTab.Controls.Add(_weeklyGrid);
-        _summaryTab.Controls.Add(_summaryGrid);
+
+        var summaryLayout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 2,
+            Margin = new Padding(0),
+            Padding = new Padding(0)
+        };
+        summaryLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        summaryLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+
+        _summaryBalancePanel = new Panel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            Visible = false,
+            Padding = new Padding(12, 8, 12, 8),
+            Margin = new Padding(0, 0, 0, 4)
+        };
+        _summaryBalanceLabel = new Label
+        {
+            AutoSize = true,
+            Dock = DockStyle.Fill,
+            Font = new Font("Segoe UI Semibold", 9.25f, FontStyle.Bold)
+        };
+        _summaryBalancePanel.Controls.Add(_summaryBalanceLabel);
+
+        summaryLayout.Controls.Add(_summaryBalancePanel, 0, 0);
+        summaryLayout.Controls.Add(_summaryGrid, 0, 1);
+        _summaryTab.Controls.Add(summaryLayout);
+
         _availabilityTab.Controls.Add(_availabilityGrid);
         _requestsTab.Controls.Add(_requestsGrid);
         _diagnosticsTab.Controls.Add(_diagnosticsGrid);
@@ -510,6 +549,9 @@ internal sealed class ScheduleGeneratorForm : Form
             _lectorsMetricLabel.Text = batch.LectorRows.Count.ToString(CultureInfo.InvariantCulture);
             _requestsMetricLabel.Text = batch.RequestRows.Count.ToString(CultureInfo.InvariantCulture);
             _assignmentsMetricLabel.Text = "—";
+            _balanceMetricLabel.Text = "—";
+            _balanceMetricLabel.ForeColor = Color.FromArgb(17, 24, 39);
+            _summaryBalancePanel.Visible = false;
             _statusMetricLabel.Text = "Loaded — Click 'Generate Schedule'";
             _statusMetricLabel.ForeColor = Color.FromArgb(37, 99, 235);
 
@@ -592,6 +634,9 @@ internal sealed class ScheduleGeneratorForm : Form
                 _lectorsMetricLabel.Text = _currentInput?.LectorRows.Count.ToString(CultureInfo.InvariantCulture) ?? "0";
                 _requestsMetricLabel.Text = _currentInput?.RequestRows.Count.ToString(CultureInfo.InvariantCulture) ?? "0";
                 _assignmentsMetricLabel.Text = "Blocked";
+                _balanceMetricLabel.Text = "Blocked";
+                _balanceMetricLabel.ForeColor = ErrorTextColor;
+                _summaryBalancePanel.Visible = false;
                 _statusMetricLabel.Text = $"{result.ValidationErrors.Count} Validation Error(s)";
                 _statusMetricLabel.ForeColor = ErrorTextColor;
 
@@ -624,6 +669,45 @@ internal sealed class ScheduleGeneratorForm : Form
             _requestsMetricLabel.Text = result.TotalRequestCount.ToString(CultureInfo.InvariantCulture);
             _assignmentsMetricLabel.Text =
                 $"Daily {result.FilledDailySlots}/{result.DailyAssignments.Count}  •  Weekly {result.FilledWeeklyPositions}/{result.TotalWeeklyPositions}";
+
+            WorkloadDistributionMetrics wm = result.WorkloadMetrics;
+            string dailyRangeText = wm.DailyEligibleLectorCount > 0
+                ? $"Daily {wm.DailyMinDuties}-{wm.DailyMaxDuties} (spread {wm.DailySpread})"
+                : "Daily N/A";
+            string weeklyRangeText = wm.WeeklyEligibleLectorCount > 0
+                ? $"Weekly {wm.WeeklyMinDuties}-{wm.WeeklyMaxDuties} (spread {wm.WeeklySpread})"
+                : "Weekly N/A";
+            _balanceMetricLabel.Text = $"{dailyRangeText}  •  {weeklyRangeText}";
+            _balanceMetricLabel.ForeColor = (wm.HasDailyImbalance || wm.HasWeeklyImbalance)
+                ? WarningTextColor
+                : SuccessTextColor;
+
+            int unmetQuotaCount = result.LectorSummaries.Count(s =>
+                s.Eligibility == LectorAttendanceEligibility.Attended && !s.MeetsMinimumQuotas);
+            var balanceDetails = new List<string>
+            {
+                $"Workload Balance (eligible lectors): {dailyRangeText}  |  {weeklyRangeText}"
+            };
+            if (unmetQuotaCount > 0)
+            {
+                balanceDetails.Add($"Unmet min quotas: {unmetQuotaCount}");
+            }
+
+            if (wm.HasDailyImbalance && !string.IsNullOrWhiteSpace(wm.DailyImbalanceReason))
+            {
+                balanceDetails.Add($"Daily imbalance {wm.DailyImbalanceReason}");
+            }
+
+            if (wm.HasWeeklyImbalance && !string.IsNullOrWhiteSpace(wm.WeeklyImbalanceReason))
+            {
+                balanceDetails.Add($"Weekly imbalance {wm.WeeklyImbalanceReason}");
+            }
+
+            bool hasSummaryAlert = wm.HasDailyImbalance || wm.HasWeeklyImbalance || unmetQuotaCount > 0;
+            _summaryBalancePanel.BackColor = hasSummaryAlert ? WarningRowTint : MutedRowTint;
+            _summaryBalanceLabel.ForeColor = hasSummaryAlert ? WarningTextColor : SuccessTextColor;
+            _summaryBalanceLabel.Text = string.Join("  •  ", balanceDetails);
+            _summaryBalancePanel.Visible = result.LectorSummaries.Count > 0;
 
             foreach (DailyScheduleAssignment daily in result.DailyAssignments)
             {
