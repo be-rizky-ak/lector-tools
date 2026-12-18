@@ -8,7 +8,8 @@ namespace LectorTools.Core.Schedulers;
 /// Deterministic automated duty scheduler enforcing:
 /// 1. Monthly meeting eligibility, quotas, General Availability, and hard Specific 'exclude' requests.
 /// 2. Weekly Mass max 1 assignment per lector per scheduling week (liturgical weekend: Saturday Vigil + Sunday combined)
-///    with 2 distinct lectors per Weekly Mass slot, solved globally via Min-Cost Max-Flow with convex fairness costs.
+///    with 2 distinct lectors per Weekly Mass slot (hard gender pairing: 1 Laki-laki + 1 Perempuan),
+///    solved globally via Min-Cost Max-Flow with convex fairness costs.
 /// 3. Daily Mass non-consecutive-day spacing (no same-day and no consecutive-day Daily Mass duties, i.e., |d1 - d2| &lt;= 1 blocked)
 ///    with Phase 1 Min-Cost Max-Flow for min_harian = 1, Phase 2 constrained-slot-first assignment with 1-step augmenting
 ///    reassignment, and integrated convex workload balancing.
@@ -190,29 +191,42 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
         }
 
         int totalWeeklyPositions = weeklySlots.Count * 2;
+        int maleAttendedCount = attendedLectors.Count(l => l.Gender == LectorGender.LakiLaki);
+        int femaleAttendedCount = attendedLectors.Count(l => l.Gender == LectorGender.Perempuan);
+
         if (attendedLectors.Count > totalWeeklyPositions)
         {
             warnings.Add(new ScheduleWarning(
                 ScheduleWarningCategory.InsufficientSlots,
                 $"Minimum Weekly Mass quota demand ({attendedLectors.Count} attended lectors) exceeds available Weekly Mass positions ({totalWeeklyPositions})."));
         }
+        else if (weeklySlots.Count > 0 && (maleAttendedCount > weeklySlots.Count || femaleAttendedCount > weeklySlots.Count))
+        {
+            warnings.Add(new ScheduleWarning(
+                ScheduleWarningCategory.InsufficientSlots,
+                $"Weekly Mass gender-paired capacity is {weeklySlots.Count} Laki-laki + {weeklySlots.Count} Perempuan positions ({weeklySlots.Count} slots), which cannot satisfy min_mingguan = 1 for all {maleAttendedCount} Laki-laki and {femaleAttendedCount} Perempuan attended lectors."));
+        }
 
-        // Per-weekend Weekly Mass capacity check under the hard max-1-per-lector-per-week rule
+        // Per-weekend Weekly Mass capacity check under the hard max-1-per-lector-per-week and gender pairing rules
         foreach (IGrouping<DateOnly, MassSlot> weekendGroup in weeklySlots
             .GroupBy(GetWeeklyMassWeekendKey)
             .OrderBy(g => g.Key))
         {
             List<MassSlot> weekendSlots = weekendGroup.ToList();
-            int requiredPositions = weekendSlots.Count * 2;
-            int eligibleCount = attendedLectors.Count(l =>
+            int requiredPairs = weekendSlots.Count;
+            int eligibleMaleCount = attendedLectors.Count(l =>
+                l.Gender == LectorGender.LakiLaki &&
+                weekendSlots.Any(s => !excludedPairs.Contains((l.LectorId, s.SlotId))));
+            int eligibleFemaleCount = attendedLectors.Count(l =>
+                l.Gender == LectorGender.Perempuan &&
                 weekendSlots.Any(s => !excludedPairs.Contains((l.LectorId, s.SlotId))));
 
-            if (eligibleCount < requiredPositions)
+            if (eligibleMaleCount < requiredPairs || eligibleFemaleCount < requiredPairs)
             {
                 int displayWeek = weekendSlots.Min(s => s.Week);
                 warnings.Add(new ScheduleWarning(
                     ScheduleWarningCategory.InsufficientSlots,
-                    $"Weekly Mass weekend ending {weekendGroup.Key:yyyy-MM-dd} (Week {displayWeek}) requires {requiredPositions} lector positions ({weekendSlots.Count} slots x 2 distinct lectors), but only {eligibleCount} eligible attended lector(s) are available under the max-1 Weekly Mass per lector per week rule."));
+                    $"Weekly Mass weekend ending {weekendGroup.Key:yyyy-MM-dd} (Week {displayWeek}) requires {requiredPairs} Laki-laki + {requiredPairs} Perempuan lector(s) ({requiredPairs} slots x 1 Laki-laki + 1 Perempuan), but only {eligibleMaleCount} eligible Laki-laki and {eligibleFemaleCount} eligible Perempuan attended lector(s) are available under the max-1 Weekly Mass per lector per week and gender pairing rules."));
             }
         }
 
@@ -366,33 +380,57 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
             GetIncludeScore);
 
         // =========================================================================
-        // WEEKLY MASS SOLVER: Unified Global Min-Cost Max-Flow
-        // Enforces hard max-1 Weekly Mass per lector per liturgical weekend,
-        // 2 distinct lectors per slot, min_mingguan = 1 priority, include priorities,
-        // convex escalating workload fairness, and deterministic tie-breaking.
+        // WEEKLY MASS SOLVER: Unified Global Gender-Paired Min-Cost Max-Flow
+        // Enforces hard gender pairing (1 Laki-laki + 1 Perempuan per Weekly slot,
+        // leaving unfillable slots completely blank rather than assigning a partial
+        // or same-gender fallback), hard max-1 Weekly Mass per lector per liturgical
+        // weekend, min_mingguan = 1 priority, include priorities, convex escalating
+        // workload fairness for both genders, and deterministic tie-breaking.
         // =========================================================================
-        List<(int LectorId, int SlotId)> weeklyMatches = SolveWeeklyMinCostMaxFlow(
+        List<(int MaleLectorId, int FemaleLectorId, int SlotId)> weeklyMatches = SolveWeeklyMinCostMaxFlow(
             attendedLectors,
             weeklySlots,
             excludedPairs,
             includeScores,
             dailyDatesByLector);
 
-        foreach ((int lectorId, int slotId) in weeklyMatches)
+        var assignedWeeklyLectorsByWeekend = new Dictionary<DateOnly, HashSet<int>>();
+        Dictionary<int, MassSlot> weeklySlotById = weeklySlots.ToDictionary(s => s.SlotId);
+
+        foreach ((int maleLectorId, int femaleLectorId, int slotId) in weeklyMatches)
         {
-            weeklyAssignedLectorsBySlot[slotId].Add(lectorId);
-            weeklyCountByLector[lectorId]++;
+            weeklyAssignedLectorsBySlot[slotId].Add(maleLectorId);
+            weeklyAssignedLectorsBySlot[slotId].Add(femaleLectorId);
+            weeklyCountByLector[maleLectorId]++;
+            weeklyCountByLector[femaleLectorId]++;
+
+            DateOnly weekendKey = GetWeeklyMassWeekendKey(weeklySlotById[slotId]);
+            if (!assignedWeeklyLectorsByWeekend.TryGetValue(weekendKey, out HashSet<int>? weekendSet))
+            {
+                weekendSet = [];
+                assignedWeeklyLectorsByWeekend[weekendKey] = weekendSet;
+            }
+
+            weekendSet.Add(maleLectorId);
+            weekendSet.Add(femaleLectorId);
         }
 
+        var weeklyUnfilledReasonBySlot = new Dictionary<int, string>();
         foreach (MassSlot slot in weeklySlots)
         {
             int assignedCount = weeklyAssignedLectorsBySlot[slot.SlotId].Count;
             if (assignedCount < 2)
             {
-                int missingCount = 2 - assignedCount;
+                string reason = DiagnoseWeeklyGenderPairingConflict(
+                    slot,
+                    attendedLectors,
+                    excludedPairs,
+                    assignedWeeklyLectorsByWeekend);
+                weeklyUnfilledReasonBySlot[slot.SlotId] = reason;
+
                 warnings.Add(new ScheduleWarning(
                     ScheduleWarningCategory.UnfilledSlot,
-                    $"Weekly Mass slot {slot.DayNameIndonesian} {slot.Date:yyyy-MM-dd} {slot.Time} (Week {slot.Week}) has {missingCount} unfilled position(s) due to insufficient eligible lectors under the max-1 Weekly Mass per lector per week and distinct-lector rules."));
+                    $"Weekly Mass slot {slot.DayNameIndonesian} {slot.Date:yyyy-MM-dd} {slot.Time} (Week {slot.Week}) was left unfilled due to gender pairing conflict: {reason}."));
             }
         }
 
@@ -410,7 +448,7 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
             {
                 warnings.Add(new ScheduleWarning(
                     ScheduleWarningCategory.QuotaNotMet,
-                    $"Could not satisfy min_mingguan = 1 for attended lector '{lector.Name}' due to competing exclusions, max-1/week restrictions, or slot scarcity."));
+                    $"Could not satisfy min_mingguan = 1 for attended lector '{lector.Name}' due to competing exclusions, max-1/week restrictions, gender pairing constraints, or slot scarcity."));
             }
         }
 
@@ -508,6 +546,9 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
 
             string? l1Name = l1Id.HasValue ? lectorsById[l1Id.Value].Name : null;
             string? l2Name = l2Id.HasValue ? lectorsById[l2Id.Value].Name : null;
+            LectorGender? l1Gender = l1Id.HasValue ? lectorsById[l1Id.Value].Gender : null;
+            LectorGender? l2Gender = l2Id.HasValue ? lectorsById[l2Id.Value].Gender : null;
+            weeklyUnfilledReasonBySlot.TryGetValue(slot.SlotId, out string? unfilledReason);
 
             int l1Score = l1Id.HasValue ? GetIncludeScore(l1Id.Value, slot.SlotId) : 0;
             int l2Score = l2Id.HasValue ? GetIncludeScore(l2Id.Value, slot.SlotId) : 0;
@@ -537,10 +578,13 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
                 Slot = slot,
                 Lector1Id = l1Id,
                 Lector1Name = l1Name,
+                Lector1Gender = l1Gender,
                 Lector1PreferenceScore = l1Score,
                 Lector2Id = l2Id,
                 Lector2Name = l2Name,
+                Lector2Gender = l2Gender,
                 Lector2PreferenceScore = l2Score,
+                UnfilledReason = unfilledReason,
                 ReadingTitle = readingTitle,
                 ReadingStatus = readingStatus,
                 LiturgicalReading = reading
@@ -558,6 +602,7 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
             {
                 LectorId = lector.LectorId,
                 LectorName = lector.Name,
+                Gender = lector.Gender,
                 Eligibility = lector.Eligibility,
                 SedangCuti = lector.SedangCuti,
                 DailyDuties = dCount,
@@ -862,20 +907,24 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
     }
 
     /// <summary>
-    /// Unified global Min-Cost Max-Flow solver for Weekly Mass across all weeks in the cycle.
-    /// Graph topology:
-    ///   Source --(convex parallel edges k=0..W-1)--&gt; LectorNode(l)
-    ///          --(cap 1, cost 0)--&gt; LectorWeekendNode(l, w)
-    ///          --(cap 1, include/tie-break cost)--&gt; SlotNode(s)
-    ///          --(cap 2, cost 0)--&gt; Sink
+    /// Unified global gender-paired Min-Cost Max-Flow solver for Weekly Mass across all weeks in the cycle.
+    /// Graph topology (DAG):
+    ///   Source --(convex parallel edges k=0..W-1)--&gt; MaleLectorNode(m)
+    ///          --(cap 1, cost 0)--&gt; MaleLectorWeekendNode(m, w)
+    ///          --(cap 1, male include/tie-break cost)--&gt; SlotInNode(s)
+    ///          --(cap 1, cost 0)--&gt; SlotOutNode(s)
+    ///          --(cap 1, female include/tie-break cost)--&gt; FemaleLectorWeekendNode(f, w)
+    ///          --(cap 1, cost 0)--&gt; FemaleLectorNode(f)
+    ///          --(convex parallel edges k=0..W-1)--&gt; Sink
     /// Guarantees:
+    /// - Hard gender pairing: every filled Weekly Mass slot receives exactly 1 Laki-laki + 1 Perempuan
+    ///   (never 2 Laki-laki, never 2 Perempuan, never partial 1-lector assignment, never same lector twice)
     /// - At most 1 Weekly Mass assignment per lector per liturgical weekend (Saturday Vigil + Sunday combined)
-    /// - 2 distinct lectors per Weekly Mass slot
-    /// - Maximum possible filled Weekly positions and maximum min_mingguan = 1 fulfillment
-    /// - Convex escalating marginal cost per additional Weekly duty (natural even workload distribution)
+    /// - Globally maximum number of valid male-female Weekly Mass pairs and maximum min_mingguan = 1 fulfillment
+    /// - Convex escalating marginal cost per additional Weekly duty for both genders (even workload distribution)
     /// - Deterministic tie-breaking by LectorId and chronological SlotId.
     /// </summary>
-    private static List<(int LectorId, int SlotId)> SolveWeeklyMinCostMaxFlow(
+    private static List<(int MaleLectorId, int FemaleLectorId, int SlotId)> SolveWeeklyMinCostMaxFlow(
         IReadOnlyList<LectorProfile> attendedLectors,
         IReadOnlyList<MassSlot> weeklySlots,
         HashSet<(int LectorId, int SlotId)> excludedPairs,
@@ -883,6 +932,18 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
         Dictionary<int, HashSet<DateOnly>> dailyDatesByLector)
     {
         if (attendedLectors.Count == 0 || weeklySlots.Count == 0)
+        {
+            return [];
+        }
+
+        List<LectorProfile> maleLectors = attendedLectors
+            .Where(l => l.Gender == LectorGender.LakiLaki)
+            .ToList();
+        List<LectorProfile> femaleLectors = attendedLectors
+            .Where(l => l.Gender == LectorGender.Perempuan)
+            .ToList();
+
+        if (maleLectors.Count == 0 || femaleLectors.Count == 0)
         {
             return [];
         }
@@ -896,92 +957,216 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
             .Select((d, idx) => (d, idx))
             .ToDictionary(x => x.d, x => x.idx);
 
-        int lectorCount = attendedLectors.Count;
+        int maleCount = maleLectors.Count;
+        int femaleCount = femaleLectors.Count;
         int weekendCount = weekends.Count;
         int slotCount = weeklySlots.Count;
 
         int source = 0;
-        int firstLectorNode = 1;
-        int firstLectorWeekendNode = firstLectorNode + lectorCount;
-        int firstSlotNode = firstLectorWeekendNode + (lectorCount * weekendCount);
-        int sink = firstSlotNode + slotCount;
+        int firstMaleLectorNode = 1;
+        int firstMaleWeekendNode = firstMaleLectorNode + maleCount;
+        int firstSlotInNode = firstMaleWeekendNode + (maleCount * weekendCount);
+        int firstSlotOutNode = firstSlotInNode + slotCount;
+        int firstFemaleWeekendNode = firstSlotOutNode + slotCount;
+        int firstFemaleLectorNode = firstFemaleWeekendNode + (femaleCount * weekendCount);
+        int sink = firstFemaleLectorNode + femaleCount;
         int nodeCount = sink + 1;
 
         List<FlowEdge>[] graph = CreateFlowGraph(nodeCount);
 
-        // Source -> LectorNode with convex escalating parallel edges:
-        // k = 0 satisfies min_mingguan = 1 (-QuotaBonus);
-        // k >= 1 incurs FairnessStepWeight * k marginal cost so duties spread evenly across lectors.
-        for (int li = 0; li < lectorCount; li++)
+        // Source -> MaleLectorNode (convex parallel edges k=0..W-1) -> MaleLectorWeekendNode (cap 1)
+        for (int mi = 0; mi < maleCount; mi++)
         {
-            int lectorNode = firstLectorNode + li;
+            int maleNode = firstMaleLectorNode + mi;
             for (int k = 0; k < weekendCount; k++)
             {
                 long marginalCost = k == 0 ? -QuotaBonus : FairnessStepWeight * k;
-                AddFlowEdge(graph, source, lectorNode, capacity: 1, cost: marginalCost);
+                AddFlowEdge(graph, source, maleNode, capacity: 1, cost: marginalCost);
             }
 
-            // LectorNode -> LectorWeekendNode (cap = 1 enforces max 1 Weekly Mass per lector per week)
             for (int wi = 0; wi < weekendCount; wi++)
             {
-                int lwNode = firstLectorWeekendNode + (li * weekendCount) + wi;
-                AddFlowEdge(graph, lectorNode, lwNode, capacity: 1, cost: 0);
+                int mwNode = firstMaleWeekendNode + (mi * weekendCount) + wi;
+                AddFlowEdge(graph, maleNode, mwNode, capacity: 1, cost: 0);
             }
         }
 
-        // LectorWeekendNode -> Eligible Weekly SlotNode (cap = 1)
-        for (int li = 0; li < lectorCount; li++)
+        // MaleLectorWeekendNode -> Eligible SlotInNode (cap 1)
+        for (int mi = 0; mi < maleCount; mi++)
         {
-            LectorProfile lector = attendedLectors[li];
-            HashSet<DateOnly> dailyDates = dailyDatesByLector[lector.LectorId];
+            LectorProfile male = maleLectors[mi];
+            HashSet<DateOnly> dailyDates = dailyDatesByLector[male.LectorId];
 
             for (int si = 0; si < slotCount; si++)
             {
                 MassSlot slot = weeklySlots[si];
-                if (excludedPairs.Contains((lector.LectorId, slot.SlotId)))
+                if (excludedPairs.Contains((male.LectorId, slot.SlotId)))
                 {
                     continue;
                 }
 
                 int wi = weekendIndexByDate[GetWeeklyMassWeekendKey(slot)];
-                int lwNode = firstLectorWeekendNode + (li * weekendCount) + wi;
+                int mwNode = firstMaleWeekendNode + (mi * weekendCount) + wi;
 
-                int includeScore = includeScores.TryGetValue((lector.LectorId, slot.SlotId), out int sc) ? sc : 0;
+                int includeScore = includeScores.TryGetValue((male.LectorId, slot.SlotId), out int sc) ? sc : 0;
                 long sameDayPenalty = dailyDates.Contains(slot.Date) ? SameDayCrossTypePenalty : 0L;
-                long cost = (-includeScore * IncludeScoreWeight) + sameDayPenalty + (li * LectorTieBreakScale) + si;
+                long cost = (-includeScore * IncludeScoreWeight) + sameDayPenalty + (mi * LectorTieBreakScale) + si;
 
-                AddFlowEdge(graph, lwNode, firstSlotNode + si, capacity: 1, cost: cost);
+                AddFlowEdge(graph, mwNode, firstSlotInNode + si, capacity: 1, cost: cost);
             }
         }
 
-        // SlotNode -> Sink (cap = 2 for 2 distinct lectors per Weekly Mass)
+        // SlotInNode -> SlotOutNode (cap 1 enforces at most 1 male-female pair per Weekly Mass slot)
         for (int si = 0; si < slotCount; si++)
         {
-            AddFlowEdge(graph, firstSlotNode + si, sink, capacity: 2, cost: 0);
+            AddFlowEdge(graph, firstSlotInNode + si, firstSlotOutNode + si, capacity: 1, cost: 0);
+        }
+
+        // SlotOutNode -> Eligible FemaleLectorWeekendNode (cap 1)
+        for (int fi = 0; fi < femaleCount; fi++)
+        {
+            LectorProfile female = femaleLectors[fi];
+            HashSet<DateOnly> dailyDates = dailyDatesByLector[female.LectorId];
+
+            for (int si = 0; si < slotCount; si++)
+            {
+                MassSlot slot = weeklySlots[si];
+                if (excludedPairs.Contains((female.LectorId, slot.SlotId)))
+                {
+                    continue;
+                }
+
+                int wi = weekendIndexByDate[GetWeeklyMassWeekendKey(slot)];
+                int fwNode = firstFemaleWeekendNode + (fi * weekendCount) + wi;
+
+                int includeScore = includeScores.TryGetValue((female.LectorId, slot.SlotId), out int sc) ? sc : 0;
+                long sameDayPenalty = dailyDates.Contains(slot.Date) ? SameDayCrossTypePenalty : 0L;
+                long cost = (-includeScore * IncludeScoreWeight) + sameDayPenalty + (fi * LectorTieBreakScale) + si;
+
+                AddFlowEdge(graph, firstSlotOutNode + si, fwNode, capacity: 1, cost: cost);
+            }
+
+            // FemaleLectorWeekendNode -> FemaleLectorNode (cap 1 enforces max 1 Weekly Mass per lector per week)
+            int femaleNode = firstFemaleLectorNode + fi;
+            for (int wi = 0; wi < weekendCount; wi++)
+            {
+                int fwNode = firstFemaleWeekendNode + (fi * weekendCount) + wi;
+                AddFlowEdge(graph, fwNode, femaleNode, capacity: 1, cost: 0);
+            }
+
+            // FemaleLectorNode -> Sink (convex parallel edges k=0..W-1)
+            for (int k = 0; k < weekendCount; k++)
+            {
+                long marginalCost = k == 0 ? -QuotaBonus : FairnessStepWeight * k;
+                AddFlowEdge(graph, femaleNode, sink, capacity: 1, cost: marginalCost);
+            }
         }
 
         RunMinCostMaxFlow(graph, source, sink);
 
-        var matches = new List<(int LectorId, int SlotId)>();
-        for (int li = 0; li < lectorCount; li++)
+        var maleBySlotIdx = new Dictionary<int, int>();
+        for (int mi = 0; mi < maleCount; mi++)
         {
-            int lectorId = attendedLectors[li].LectorId;
+            int maleId = maleLectors[mi].LectorId;
             for (int wi = 0; wi < weekendCount; wi++)
             {
-                int lwNode = firstLectorWeekendNode + (li * weekendCount) + wi;
-                foreach (FlowEdge edge in graph[lwNode])
+                int mwNode = firstMaleWeekendNode + (mi * weekendCount) + wi;
+                foreach (FlowEdge edge in graph[mwNode])
                 {
-                    if (edge.To >= firstSlotNode && edge.To < sink && edge.Capacity == 0)
+                    if (edge.To >= firstSlotInNode && edge.To < firstSlotOutNode && edge.Capacity == 0)
                     {
-                        int si = edge.To - firstSlotNode;
-                        matches.Add((lectorId, weeklySlots[si].SlotId));
+                        int si = edge.To - firstSlotInNode;
+                        maleBySlotIdx[si] = maleId;
                         break;
                     }
                 }
             }
         }
 
+        var femaleBySlotIdx = new Dictionary<int, int>();
+        for (int si = 0; si < slotCount; si++)
+        {
+            int slotOutNode = firstSlotOutNode + si;
+            foreach (FlowEdge edge in graph[slotOutNode])
+            {
+                if (edge.To >= firstFemaleWeekendNode && edge.To < firstFemaleLectorNode && edge.Capacity == 0)
+                {
+                    int fi = (edge.To - firstFemaleWeekendNode) / weekendCount;
+                    femaleBySlotIdx[si] = femaleLectors[fi].LectorId;
+                    break;
+                }
+            }
+        }
+
+        var matches = new List<(int MaleLectorId, int FemaleLectorId, int SlotId)>();
+        for (int si = 0; si < slotCount; si++)
+        {
+            if (maleBySlotIdx.TryGetValue(si, out int maleId) &&
+                femaleBySlotIdx.TryGetValue(si, out int femaleId))
+            {
+                matches.Add((maleId, femaleId, weeklySlots[si].SlotId));
+            }
+        }
+
         return matches;
+    }
+
+    private static string DiagnoseWeeklyGenderPairingConflict(
+        MassSlot slot,
+        IReadOnlyList<LectorProfile> attendedLectors,
+        HashSet<(int LectorId, int SlotId)> excludedPairs,
+        Dictionary<DateOnly, HashSet<int>> assignedWeeklyLectorsByWeekend)
+    {
+        DateOnly weekendKey = GetWeeklyMassWeekendKey(slot);
+        assignedWeeklyLectorsByWeekend.TryGetValue(weekendKey, out HashSet<int>? weekendAssigned);
+
+        int slotEligibleMales = attendedLectors.Count(l =>
+            l.Gender == LectorGender.LakiLaki &&
+            !excludedPairs.Contains((l.LectorId, slot.SlotId)));
+        int slotEligibleFemales = attendedLectors.Count(l =>
+            l.Gender == LectorGender.Perempuan &&
+            !excludedPairs.Contains((l.LectorId, slot.SlotId)));
+
+        if (slotEligibleMales == 0 && slotEligibleFemales == 0)
+        {
+            return "no eligible Laki-laki or Perempuan lectors are available for this slot";
+        }
+
+        if (slotEligibleMales == 0)
+        {
+            return "no eligible Laki-laki lector is available for this slot (requires 1 Laki-laki + 1 Perempuan)";
+        }
+
+        if (slotEligibleFemales == 0)
+        {
+            return "no eligible Perempuan lector is available for this slot (requires 1 Laki-laki + 1 Perempuan)";
+        }
+
+        int remainingMales = attendedLectors.Count(l =>
+            l.Gender == LectorGender.LakiLaki &&
+            !excludedPairs.Contains((l.LectorId, slot.SlotId)) &&
+            (weekendAssigned is null || !weekendAssigned.Contains(l.LectorId)));
+        int remainingFemales = attendedLectors.Count(l =>
+            l.Gender == LectorGender.Perempuan &&
+            !excludedPairs.Contains((l.LectorId, slot.SlotId)) &&
+            (weekendAssigned is null || !weekendAssigned.Contains(l.LectorId)));
+
+        if (remainingMales == 0 && remainingFemales == 0)
+        {
+            return "all eligible Laki-laki and Perempuan lectors for this slot are already assigned to another Weekly Mass this weekend (max-1/week rule)";
+        }
+
+        if (remainingMales == 0)
+        {
+            return "all eligible Laki-laki lectors for this slot are already assigned to another Weekly Mass this weekend (max-1/week and gender pairing rules)";
+        }
+
+        if (remainingFemales == 0)
+        {
+            return "all eligible Perempuan lectors for this slot are already assigned to another Weekly Mass this weekend (max-1/week and gender pairing rules)";
+        }
+
+        return "no valid Laki-laki + Perempuan pair could be formed within max-1/week and gender pairing constraints";
     }
 
     private static WorkloadDistributionMetrics ComputeWorkloadMetricsAndWarnings(
@@ -1093,11 +1278,21 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
             reasons.Add("weighted include preferences");
         }
 
+        if (massType == MassType.Mingguan)
+        {
+            int malePoolCount = pool.Count(l => l.Gender == LectorGender.LakiLaki);
+            int femalePoolCount = pool.Count(l => l.Gender == LectorGender.Perempuan);
+            if (malePoolCount != femalePoolCount)
+            {
+                reasons.Add($"gender pairing pool balance ({malePoolCount} Laki-laki vs {femalePoolCount} Perempuan)");
+            }
+        }
+
         if (reasons.Count == 0)
         {
             reasons.Add(massType == MassType.Harian
                 ? "Daily Mass consecutive-day spacing and slot distribution constraints"
-                : "Weekly Mass max-1-per-week and slot distribution constraints");
+                : "Weekly Mass max-1-per-week, gender pairing, and slot distribution constraints");
         }
 
         return $"caused by {string.Join(", ", reasons)}";
