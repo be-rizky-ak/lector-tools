@@ -751,19 +751,32 @@ internal sealed class ScheduleGeneratorForm : Form
 
             foreach (WeeklyScheduleAssignment weekly in result.WeeklyAssignments)
             {
+                string unfilledLabel = !string.IsNullOrWhiteSpace(weekly.UnfilledReason)
+                    ? "(Unfilled — Pairing Conflict)"
+                    : "(Unfilled)";
                 int rowIdx = _weeklyGrid.Rows.Add(
                     weekly.Slot.Week,
                     weekly.Slot.DayNameIndonesian,
                     weekly.Slot.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                     weekly.Slot.Time,
-                    weekly.Lector1Name ?? "(Unfilled)",
-                    weekly.Lector2Name ?? "(Unfilled)",
+                    weekly.Lector1Name ?? unfilledLabel,
+                    weekly.Lector2Name ?? unfilledLabel,
                     weekly.ReadingTitle ?? string.Empty,
                     FormatReadingStatus(weekly.ReadingStatus));
 
                 DataGridViewRow row = _weeklyGrid.Rows[rowIdx];
                 row.Tag = weekly;
                 ApplyReadingStatusCellStyle(row.Cells[WeeklyReadingStatusColIndex], weekly.ReadingStatus);
+
+                if (weekly.Lector1Gender.HasValue)
+                {
+                    row.Cells[4].ToolTipText = $"Gender: {LectorProfile.FormatGender(weekly.Lector1Gender.Value)}";
+                }
+
+                if (weekly.Lector2Gender.HasValue)
+                {
+                    row.Cells[5].ToolTipText = $"Gender: {LectorProfile.FormatGender(weekly.Lector2Gender.Value)}";
+                }
 
                 if (weekly.LiturgicalReading is { IsAvailable: true } res)
                 {
@@ -774,6 +787,12 @@ internal sealed class ScheduleGeneratorForm : Form
                 {
                     row.DefaultCellStyle.BackColor = WarningRowTint;
                     row.DefaultCellStyle.ForeColor = WarningTextColor;
+                    if (!string.IsNullOrWhiteSpace(weekly.UnfilledReason))
+                    {
+                        string conflictTooltip = $"Gender pairing conflict: {weekly.UnfilledReason}";
+                        row.Cells[4].ToolTipText = conflictTooltip;
+                        row.Cells[5].ToolTipText = conflictTooltip;
+                    }
                 }
             }
 
@@ -786,6 +805,7 @@ internal sealed class ScheduleGeneratorForm : Form
                 int rowIdx = _summaryGrid.Rows.Add(
                     summary.LectorId,
                     summary.LectorName,
+                    summary.FormatGenderDisplay(),
                     summary.FormatEligibilityDisplay(),
                     summary.DailyDuties,
                     summary.WeeklyDuties,
@@ -796,7 +816,7 @@ internal sealed class ScheduleGeneratorForm : Form
                 if (summary.IsIneligibleForDuty)
                 {
                     _summaryGrid.Rows[rowIdx].DefaultCellStyle.BackColor = MutedRowTint;
-                    _summaryGrid.Rows[rowIdx].Cells[2].Style.ForeColor = MutedTextColor;
+                    _summaryGrid.Rows[rowIdx].Cells[3].Style.ForeColor = MutedTextColor;
                 }
                 else if (!summary.MeetsMinimumQuotas)
                 {
@@ -837,6 +857,7 @@ internal sealed class ScheduleGeneratorForm : Form
                 int rowIdx = _availabilityGrid.Rows.Add(
                     lector.LectorId,
                     lector.Name,
+                    lector.FormatGenderDisplay(),
                     lector.FormatEligibilityDisplay(),
                     lector.FormatHarianAvailabilityDisplay(),
                     lector.FormatMingguanAvailabilityDisplay(),
@@ -853,17 +874,17 @@ internal sealed class ScheduleGeneratorForm : Form
                 else if (lector.IsIneligibleForDuty)
                 {
                     availRow.DefaultCellStyle.BackColor = MutedRowTint;
-                    availRow.Cells[2].Style.ForeColor = MutedTextColor;
                     availRow.Cells[3].Style.ForeColor = MutedTextColor;
                     availRow.Cells[4].Style.ForeColor = MutedTextColor;
+                    availRow.Cells[5].Style.ForeColor = MutedTextColor;
                 }
                 else if (lector.HasSpecificRequest)
                 {
-                    availRow.Cells[7].Style.ForeColor = SuccessTextColor;
+                    availRow.Cells[8].Style.ForeColor = SuccessTextColor;
                 }
                 else
                 {
-                    availRow.Cells[7].Style.ForeColor = MutedTextColor;
+                    availRow.Cells[8].Style.ForeColor = MutedTextColor;
                 }
             }
 
@@ -1308,6 +1329,7 @@ internal sealed class ScheduleGeneratorForm : Form
     {
         grid.Columns.Add("LectorId", "ID");
         grid.Columns.Add("Lector", "Lector");
+        grid.Columns.Add("Gender", "Gender");
         grid.Columns.Add("Eligibility", "Eligibility");
         grid.Columns.Add("Daily", "Daily Duties");
         grid.Columns.Add("Weekly", "Weekly Duties");
@@ -1315,20 +1337,22 @@ internal sealed class ScheduleGeneratorForm : Form
         grid.Columns.Add("QuotasMet", "Min Quotas Met");
         grid.Columns.Add("IncludeHits", "Include Hits");
 
-        grid.Columns[0].FillWeight = 7;
-        grid.Columns[1].FillWeight = 21;
-        grid.Columns[2].FillWeight = 18;
-        grid.Columns[3].FillWeight = 11;
-        grid.Columns[4].FillWeight = 11;
-        grid.Columns[5].FillWeight = 11;
-        grid.Columns[6].FillWeight = 11;
+        grid.Columns[0].FillWeight = 6;
+        grid.Columns[1].FillWeight = 19;
+        grid.Columns[2].FillWeight = 11;
+        grid.Columns[3].FillWeight = 16;
+        grid.Columns[4].FillWeight = 10;
+        grid.Columns[5].FillWeight = 10;
+        grid.Columns[6].FillWeight = 10;
         grid.Columns[7].FillWeight = 10;
+        grid.Columns[8].FillWeight = 8;
     }
 
     private static void ConfigureAvailabilityGrid(DataGridView grid)
     {
         grid.Columns.Add("LectorId", "ID");
         grid.Columns.Add("Lector", "Lector");
+        grid.Columns.Add("Gender", "Gender");
         grid.Columns.Add("Eligibility", "Eligibility");
         grid.Columns.Add("HarianAvailability", "Harian (Daily) Availability");
         grid.Columns.Add("MingguanAvailability", "Mingguan (Weekly) Availability");
@@ -1337,13 +1361,14 @@ internal sealed class ScheduleGeneratorForm : Form
         grid.Columns.Add("RequestStatus", "Specific Request Status");
 
         grid.Columns[0].FillWeight = 5;
-        grid.Columns[1].FillWeight = 15;
-        grid.Columns[2].FillWeight = 14;
-        grid.Columns[3].FillWeight = 19;
-        grid.Columns[4].FillWeight = 20;
-        grid.Columns[5].FillWeight = 8;
-        grid.Columns[6].FillWeight = 6;
-        grid.Columns[7].FillWeight = 13;
+        grid.Columns[1].FillWeight = 14;
+        grid.Columns[2].FillWeight = 10;
+        grid.Columns[3].FillWeight = 13;
+        grid.Columns[4].FillWeight = 17;
+        grid.Columns[5].FillWeight = 18;
+        grid.Columns[6].FillWeight = 7;
+        grid.Columns[7].FillWeight = 5;
+        grid.Columns[8].FillWeight = 11;
     }
 
     private static void ConfigureRequestsGrid(DataGridView grid)
