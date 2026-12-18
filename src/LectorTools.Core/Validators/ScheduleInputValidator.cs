@@ -160,7 +160,28 @@ public sealed class ScheduleInputValidator : ISchedulerInputValidator
                 }
             }
 
-            // 3. Validate attended_monthly_meeting (defaults to false / Tidak when blank)
+            // 3. Validate gender (required: strictly 'Laki-laki' or 'Perempuan'; never inferred from name)
+            LectorGender gender = default;
+            if (string.IsNullOrWhiteSpace(raw.Gender))
+            {
+                errors.Add(new ScheduleValidationError(
+                    LectorsSheetName,
+                    rowNum,
+                    "gender",
+                    $"Missing required 'gender' value for '{displayName ?? raw.Name ?? $"Row {rowNum}"}'. Expected 'Laki-laki' or 'Perempuan'."));
+                rowValid = false;
+            }
+            else if (!SchedulerValueParser.TryParseGender(raw.Gender, out gender))
+            {
+                errors.Add(new ScheduleValidationError(
+                    LectorsSheetName,
+                    rowNum,
+                    "gender",
+                    $"Invalid 'gender' value '{raw.Gender}' for '{displayName ?? raw.Name ?? $"Row {rowNum}"}'. Expected 'Laki-laki' or 'Perempuan'."));
+                rowValid = false;
+            }
+
+            // 4. Validate attended_monthly_meeting (defaults to false / Tidak when blank)
             bool attendedParsed = SchedulerValueParser.TryParseOptionalBoolean(raw.AttendedMonthlyMeeting, out bool attended);
             if (!attendedParsed)
             {
@@ -336,6 +357,7 @@ public sealed class ScheduleInputValidator : ISchedulerInputValidator
                     SourceRowNumber = rowNum,
                     Name = displayName,
                     NormalizedName = normalizedName,
+                    Gender = gender,
                     AttendedMonthlyMeeting = attended,
                     ExcusedMonthlyMeeting = excused,
                     SedangCuti = sedangCuti,
@@ -495,4 +517,7 @@ public sealed class ScheduleInputValidator : ISchedulerInputValidator
 
     public static bool TryParseWeeklyDay(string? raw, out WeeklyMassDay weeklyDay) =>
         SchedulerValueParser.TryParseWeeklyDay(raw, out weeklyDay);
+
+    public static bool TryParseGender(string? raw, out LectorGender gender) =>
+        SchedulerValueParser.TryParseGender(raw, out gender);
 }

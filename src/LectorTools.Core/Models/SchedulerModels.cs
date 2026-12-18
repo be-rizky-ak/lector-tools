@@ -48,6 +48,15 @@ public enum ScheduleCycleMode
 }
 
 /// <summary>
+/// Lector gender used for Weekly Mass gender-balanced pairing (1 Laki-laki + 1 Perempuan).
+/// </summary>
+public enum LectorGender
+{
+    LakiLaki = 0,
+    Perempuan = 1
+}
+
+/// <summary>
 /// Duty eligibility derived from monthly meeting attendance flags and leave status (<c>sedang_cuti</c>).
 /// </summary>
 public enum LectorAttendanceEligibility
@@ -125,6 +134,7 @@ public sealed class RawLectorInputRow
     public required int SourceRowNumber { get; init; }
     public string? LectorId { get; init; }
     public string? Name { get; init; }
+    public string? Gender { get; init; }
     public string? AttendedMonthlyMeeting { get; init; }
     public string? ExcusedMonthlyMeeting { get; init; }
     public string? SedangCuti { get; init; }
@@ -349,6 +359,7 @@ public sealed class LectorProfile
     public required int SourceRowNumber { get; init; }
     public required string Name { get; init; }
     public required string NormalizedName { get; init; }
+    public required LectorGender Gender { get; init; }
     public required bool AttendedMonthlyMeeting { get; init; }
     public required bool ExcusedMonthlyMeeting { get; init; }
     public bool SedangCuti { get; init; }
@@ -383,6 +394,18 @@ public sealed class LectorProfile
         IsIneligibleForDuty
             ? IneligibleAvailabilityDisplay
             : GeneralAvailability.FormatMingguanSummary(periodMapping);
+
+    /// <summary>
+    /// Formats canonical Indonesian gender display text ("Laki-laki" or "Perempuan").
+    /// </summary>
+    public string FormatGenderDisplay() => FormatGender(Gender);
+
+    public static string FormatGender(LectorGender gender) => gender switch
+    {
+        LectorGender.LakiLaki => "Laki-laki",
+        LectorGender.Perempuan => "Perempuan",
+        _ => "Laki-laki"
+    };
 
     /// <summary>
     /// Formats a clear human-readable eligibility status distinguishing leave (sedang_cuti) from TB attendance.
@@ -541,10 +564,13 @@ public sealed class WeeklyScheduleAssignment
     public required MassSlot Slot { get; init; }
     public int? Lector1Id { get; init; }
     public string? Lector1Name { get; init; }
+    public LectorGender? Lector1Gender { get; init; }
     public int Lector1PreferenceScore { get; init; }
     public int? Lector2Id { get; init; }
     public string? Lector2Name { get; init; }
+    public LectorGender? Lector2Gender { get; init; }
     public int Lector2PreferenceScore { get; init; }
+    public string? UnfilledReason { get; init; }
     public bool IsFullyFilled => !string.IsNullOrWhiteSpace(Lector1Name) && !string.IsNullOrWhiteSpace(Lector2Name);
 
     /// <summary>
@@ -595,6 +621,7 @@ public sealed class LectorDutySummary
 {
     public required int LectorId { get; init; }
     public required string LectorName { get; init; }
+    public LectorGender Gender { get; init; }
     public required LectorAttendanceEligibility Eligibility { get; init; }
     public bool SedangCuti { get; init; }
     public required int DailyDuties { get; init; }
@@ -610,6 +637,8 @@ public sealed class LectorDutySummary
 
     public bool IsIneligibleForDuty =>
         SedangCuti || Eligibility is LectorAttendanceEligibility.Unexcused or LectorAttendanceEligibility.OnLeave;
+
+    public string FormatGenderDisplay() => LectorProfile.FormatGender(Gender);
 
     public string FormatEligibilityDisplay() => LectorProfile.FormatEligibilityStatus(Eligibility, SedangCuti);
 }

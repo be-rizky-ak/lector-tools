@@ -230,4 +230,34 @@ public static class SchedulerValueParser
 
         return false;
     }
+
+    /// <summary>
+    /// Parses required lector gender strictly from canonical Indonesian labels ("Laki-laki" or "Perempuan"),
+    /// trimming whitespace and matching case-insensitively. Never infers gender from a lector's name.
+    /// </summary>
+    public static bool TryParseGender(string? raw, out LectorGender gender)
+    {
+        gender = default;
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return false;
+        }
+
+        string trimmed = raw.Trim();
+        if (trimmed.Equals("Laki-laki", StringComparison.OrdinalIgnoreCase))
+        {
+            gender = LectorGender.LakiLaki;
+            return true;
+        }
+
+        if (trimmed.Equals("Perempuan", StringComparison.OrdinalIgnoreCase))
+        {
+            gender = LectorGender.Perempuan;
+            return true;
+        }
+
+        return false;
+    }
+
+    public static string FormatGender(LectorGender gender) => LectorProfile.FormatGender(gender);
 }
