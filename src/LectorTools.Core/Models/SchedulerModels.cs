@@ -48,7 +48,7 @@ public enum ScheduleCycleMode
 }
 
 /// <summary>
-/// Lector gender used for Weekly Mass gender-balanced pairing (1 Laki-laki + 1 Perempuan).
+/// Lector gender used for Weekly Mass gender pairing (allows Laki-laki + Perempuan or Perempuan + Perempuan; Laki-laki + Laki-laki is disallowed).
 /// </summary>
 public enum LectorGender
 {
