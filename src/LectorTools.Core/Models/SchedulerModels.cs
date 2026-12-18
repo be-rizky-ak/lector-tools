@@ -500,11 +500,11 @@ public sealed class DailyScheduleAssignment
     /// </summary>
     public void ApplyManualReadingTitle(string? manualTitle)
     {
-        string? normalized = string.IsNullOrWhiteSpace(manualTitle) ? null : manualTitle.Trim();
+        string? normalized = NormalizeReadingTitleInput(manualTitle);
         ReadingTitle = normalized;
 
         string? autoTitle = LiturgicalReading is { IsAvailable: true }
-            ? LiturgicalReading.ReadingTitle
+            ? NormalizeReadingTitleInput(LiturgicalReading.ReadingTitle)
             : null;
 
         if (string.Equals(normalized, autoTitle, StringComparison.Ordinal))
@@ -517,6 +517,19 @@ public sealed class DailyScheduleAssignment
         {
             ReadingStatus = ReadingTitleStatus.Edited;
         }
+    }
+
+    internal static string? NormalizeReadingTitleInput(string? rawTitle)
+    {
+        if (string.IsNullOrWhiteSpace(rawTitle))
+        {
+            return null;
+        }
+
+        return rawTitle
+            .Replace("\r\n", "\n", StringComparison.Ordinal)
+            .Replace('\r', '\n')
+            .Trim();
     }
 }
 
@@ -535,13 +548,44 @@ public sealed class WeeklyScheduleAssignment
     public bool IsFullyFilled => !string.IsNullOrWhiteSpace(Lector1Name) && !string.IsNullOrWhiteSpace(Lector2Name);
 
     /// <summary>
+    /// Auto-populated Indonesian liturgical reading title for Weekly Mass (Bacaan I, Bacaan II, Injil;
+    /// omits Mazmur Tanggapan), editable by the coordinator in the preview grid before Excel export.
+    /// </summary>
+    public string? ReadingTitle { get; set; }
+
+    /// <summary>
+    /// Tracks whether ReadingTitle was auto-populated, manually edited, or unavailable.
+    /// </summary>
+    public ReadingTitleStatus ReadingStatus { get; set; } = ReadingTitleStatus.Unavailable;
+
+    /// <summary>
     /// Resolved Sunday / Vigil liturgical reading metadata for preview visibility.
     /// </summary>
     public LiturgicalReadingResolution? LiturgicalReading { get; init; }
 
-    public string? ReadingTitle => LiturgicalReading is { IsAvailable: true }
-        ? LiturgicalReading.ReadingTitle
-        : null;
+    /// <summary>
+    /// Applies a coordinator's manual edit to ReadingTitle and updates ReadingStatus accordingly.
+    /// </summary>
+    public void ApplyManualReadingTitle(string? manualTitle)
+    {
+        string? normalized = DailyScheduleAssignment.NormalizeReadingTitleInput(manualTitle);
+        ReadingTitle = normalized;
+
+        string? autoTitle = LiturgicalReading is { IsAvailable: true }
+            ? DailyScheduleAssignment.NormalizeReadingTitleInput(LiturgicalReading.ReadingTitle)
+            : null;
+
+        if (string.Equals(normalized, autoTitle, StringComparison.Ordinal))
+        {
+            ReadingStatus = autoTitle is not null
+                ? ReadingTitleStatus.Auto
+                : ReadingTitleStatus.Unavailable;
+        }
+        else
+        {
+            ReadingStatus = ReadingTitleStatus.Edited;
+        }
+    }
 }
 
 /// <summary>

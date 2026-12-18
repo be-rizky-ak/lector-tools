@@ -495,6 +495,10 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
         foreach (MassSlot slot in weeklySlots)
         {
             LiturgicalReadingResolution? reading = ResolveSlotReading(slot);
+            string? readingTitle = reading is { IsAvailable: true } ? reading.ReadingTitle : null;
+            ReadingTitleStatus readingStatus = reading is { IsAvailable: true } && !string.IsNullOrWhiteSpace(readingTitle)
+                ? ReadingTitleStatus.Auto
+                : ReadingTitleStatus.Unavailable;
             List<int> assignedIds = weeklyAssignedLectorsBySlot[slot.SlotId]
                 .OrderBy(id => id)
                 .ToList();
@@ -537,6 +541,8 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
                 Lector2Id = l2Id,
                 Lector2Name = l2Name,
                 Lector2PreferenceScore = l2Score,
+                ReadingTitle = readingTitle,
+                ReadingStatus = readingStatus,
                 LiturgicalReading = reading
             });
         }

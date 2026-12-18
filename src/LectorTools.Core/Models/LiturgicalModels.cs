@@ -1,3 +1,5 @@
+using LectorTools.Core.Liturgical;
+
 namespace LectorTools.Core.Models;
 
 /// <summary>
@@ -41,9 +43,13 @@ public sealed class LiturgicalReadingEntry
     public required string LiturgicalSeason { get; init; }
     public required string CelebrationTitle { get; init; }
     public required string BacaanPertama { get; init; }
+    public string? BacaanPertamaTitle { get; init; }
     public required string MazmurTanggapan { get; init; }
+    public string? MazmurTanggapanTitle { get; init; }
     public string? BacaanKedua { get; init; }
+    public string? BacaanKeduaTitle { get; init; }
     public required string BacaanInjil { get; init; }
+    public string? BacaanInjilTitle { get; init; }
     public required string ReadingTitle { get; init; }
     public required string Source { get; init; }
 }
@@ -60,9 +66,13 @@ public sealed class LiturgicalDateOverride
     public required string LiturgicalSeason { get; init; }
     public required string CelebrationTitle { get; init; }
     public required string BacaanPertama { get; init; }
+    public string? BacaanPertamaTitle { get; init; }
     public required string MazmurTanggapan { get; init; }
+    public string? MazmurTanggapanTitle { get; init; }
     public string? BacaanKedua { get; init; }
+    public string? BacaanKeduaTitle { get; init; }
     public required string BacaanInjil { get; init; }
+    public string? BacaanInjilTitle { get; init; }
     public required string ReadingTitle { get; init; }
     public required string Source { get; init; }
 
@@ -74,9 +84,13 @@ public sealed class LiturgicalDateOverride
         LiturgicalSeason = LiturgicalSeason,
         CelebrationTitle = CelebrationTitle,
         BacaanPertama = BacaanPertama,
+        BacaanPertamaTitle = BacaanPertamaTitle,
         MazmurTanggapan = MazmurTanggapan,
+        MazmurTanggapanTitle = MazmurTanggapanTitle,
         BacaanKedua = BacaanKedua,
+        BacaanKeduaTitle = BacaanKeduaTitle,
         BacaanInjil = BacaanInjil,
+        BacaanInjilTitle = BacaanInjilTitle,
         ReadingTitle = ReadingTitle,
         Source = Source
     };
@@ -141,9 +155,13 @@ public sealed class LiturgicalReadingResolution
     public string? LiturgicalSeason { get; init; }
     public string? CelebrationTitle { get; init; }
     public string? BacaanPertama { get; init; }
+    public string? BacaanPertamaTitle { get; init; }
     public string? MazmurTanggapan { get; init; }
+    public string? MazmurTanggapanTitle { get; init; }
     public string? BacaanKedua { get; init; }
+    public string? BacaanKeduaTitle { get; init; }
     public string? BacaanInjil { get; init; }
+    public string? BacaanInjilTitle { get; init; }
     public string? ReadingTitle { get; init; }
     public string? Source { get; init; }
     public string? UnavailableReason { get; init; }
@@ -151,7 +169,8 @@ public sealed class LiturgicalReadingResolution
     public static LiturgicalReadingResolution Available(
         LiturgicalDateContext context,
         LiturgicalReadingEntry entry,
-        bool isDateOverride = false) => new()
+        bool isDateOverride = false,
+        string? formattedReadingTitle = null) => new()
     {
         IsAvailable = true,
         Context = context,
@@ -159,10 +178,14 @@ public sealed class LiturgicalReadingResolution
         LiturgicalSeason = entry.LiturgicalSeason,
         CelebrationTitle = entry.CelebrationTitle,
         BacaanPertama = entry.BacaanPertama,
+        BacaanPertamaTitle = entry.BacaanPertamaTitle,
         MazmurTanggapan = entry.MazmurTanggapan,
+        MazmurTanggapanTitle = entry.MazmurTanggapanTitle,
         BacaanKedua = entry.BacaanKedua,
+        BacaanKeduaTitle = entry.BacaanKeduaTitle,
         BacaanInjil = entry.BacaanInjil,
-        ReadingTitle = entry.ReadingTitle,
+        BacaanInjilTitle = entry.BacaanInjilTitle,
+        ReadingTitle = formattedReadingTitle ?? LiturgicalReadingFormatter.FormatReadingTitle(entry, context.RequestedMassType) ?? entry.ReadingTitle,
         Source = entry.Source
     };
 

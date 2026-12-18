@@ -28,10 +28,7 @@ public sealed class LiturgicalReadingService : ILiturgicalReadingService
         // 1. Check date-specific verified overrides for the effective liturgical date
         if (database.DateOverrides.TryGetValue(context.EffectiveLiturgicalDate, out LiturgicalDateOverride? dateOverride))
         {
-            return LiturgicalReadingResolution.Available(
-                context,
-                dateOverride.ToReadingEntry(),
-                isDateOverride: true);
+            return CreateResolution(context, dateOverride.ToReadingEntry(), massType, isDateOverride: true);
         }
 
         // 2. Look up in the normalized Sunday/Solemnity or Weekday table
@@ -42,13 +39,13 @@ public sealed class LiturgicalReadingService : ILiturgicalReadingService
 
         if (table.TryGetValue((context.LiturgicalKey, context.LookupCycleKey), out LiturgicalReadingEntry? exactEntry))
         {
-            return LiturgicalReadingResolution.Available(context, exactEntry);
+            return CreateResolution(context, exactEntry, massType);
         }
 
         if (!string.Equals(context.LookupCycleKey, "ALL", StringComparison.Ordinal) &&
             table.TryGetValue((context.LiturgicalKey, "ALL"), out LiturgicalReadingEntry? allCycleEntry))
         {
-            return LiturgicalReadingResolution.Available(context, allCycleEntry);
+            return CreateResolution(context, allCycleEntry, massType);
         }
 
         // 3. Explicit unavailable result — never invent or guess missing readings
@@ -56,5 +53,26 @@ public sealed class LiturgicalReadingService : ILiturgicalReadingService
         return LiturgicalReadingResolution.Unavailable(
             context,
             $"No verified reading entry found in {tableName} for key '{context.LiturgicalKey}' (cycle '{context.LookupCycleKey}') on {context.EffectiveLiturgicalDate:yyyy-MM-dd}.");
+    }
+
+    private static LiturgicalReadingResolution CreateResolution(
+        LiturgicalDateContext context,
+        LiturgicalReadingEntry entry,
+        MassType massType,
+        bool isDateOverride = false)
+    {
+        string? formattedReadingTitle = LiturgicalReadingFormatter.FormatReadingTitle(entry, massType);
+        if (string.IsNullOrWhiteSpace(formattedReadingTitle))
+        {
+            return LiturgicalReadingResolution.Unavailable(
+                context,
+                $"Reading entry '{entry.LiturgicalKey}' on {context.EffectiveLiturgicalDate:yyyy-MM-dd} has no available reading components for {massType}.");
+        }
+
+        return LiturgicalReadingResolution.Available(
+            context,
+            entry,
+            isDateOverride: isDateOverride,
+            formattedReadingTitle: formattedReadingTitle);
     }
 }
