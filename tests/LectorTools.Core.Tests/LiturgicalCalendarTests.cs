@@ -140,8 +140,8 @@ public sealed class LiturgicalCalendarTests
         {
             LectorRows =
             [
-                new RawLectorInputRow { SourceRowNumber = 2, Name = "Andi", AttendedMonthlyMeeting = "TRUE", ExcusedMonthlyMeeting = "FALSE" },
-                new RawLectorInputRow { SourceRowNumber = 3, Name = "Budi", AttendedMonthlyMeeting = "TRUE", ExcusedMonthlyMeeting = "FALSE" }
+                new RawLectorInputRow { SourceRowNumber = 2, Name = "Andi", Gender = "Laki-laki", AttendedMonthlyMeeting = "TRUE", ExcusedMonthlyMeeting = "FALSE" },
+                new RawLectorInputRow { SourceRowNumber = 3, Name = "Budi", Gender = "Perempuan", AttendedMonthlyMeeting = "TRUE", ExcusedMonthlyMeeting = "FALSE" }
             ]
         };
 

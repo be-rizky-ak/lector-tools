@@ -15,11 +15,13 @@ public sealed class SchedulerTests
         string? name,
         string? attended,
         string? excused,
-        string? id = null) => new()
+        string? id = null,
+        string? gender = null) => new()
     {
         SourceRowNumber = row,
         LectorId = id,
         Name = name,
+        Gender = gender ?? (row % 2 == 0 ? "Laki-laki" : "Perempuan"),
         AttendedMonthlyMeeting = attended,
         ExcusedMonthlyMeeting = excused
     };
@@ -392,9 +394,10 @@ public sealed class SchedulerTests
         {
             LectorRows =
             [
-                Lector(2, "Andi", "true", "false"),
-                Lector(3, "Maria", "true", "false"),
-                Lector(4, "Budi", "true", "false")
+                Lector(2, "Andi", "true", "false", gender: "Laki-laki"),
+                Lector(3, "Maria", "true", "false", gender: "Perempuan"),
+                Lector(4, "Budi", "true", "false", gender: "Laki-laki"),
+                Lector(5, "Siti", "true", "false", gender: "Perempuan")
             ],
             RequestRows =
             [
@@ -691,9 +694,10 @@ public sealed class SchedulerTests
         {
             LectorRows =
             [
-                Lector(2, "Maria", "true", "false"),
-                Lector(3, "Andi", "true", "false"),
-                Lector(4, "Budi", "true", "false")
+                Lector(2, "Maria", "true", "false", gender: "Perempuan"),
+                Lector(3, "Andi", "true", "false", gender: "Laki-laki"),
+                Lector(4, "Budi", "true", "false", gender: "Laki-laki"),
+                Lector(5, "Siti", "true", "false", gender: "Perempuan")
             ],
             RequestRows =
             [
@@ -865,9 +869,10 @@ public sealed class SchedulerTests
         {
             LectorRows =
             [
-                Lector(2, "Maria", "true", "false"),
-                Lector(3, "Andi", "true", "false"),
-                Lector(4, "Budi", "true", "false")
+                Lector(2, "Maria", "true", "false", gender: "Perempuan"),
+                Lector(3, "Andi", "true", "false", gender: "Laki-laki"),
+                Lector(4, "Budi", "true", "false", gender: "Laki-laki"),
+                Lector(5, "Siti", "true", "false", gender: "Perempuan")
             ],
             RequestRows =
             [
@@ -946,9 +951,10 @@ public sealed class SchedulerTests
         {
             LectorRows =
             [
-                Lector(2, "Maria", "true", "false"),
-                Lector(3, "Andi", "true", "false"),
-                Lector(4, "Budi", "true", "false")
+                Lector(2, "Maria", "true", "false", gender: "Perempuan"),
+                Lector(3, "Andi", "true", "false", gender: "Laki-laki"),
+                Lector(4, "Budi", "true", "false", gender: "Laki-laki"),
+                Lector(5, "Siti", "true", "false", gender: "Perempuan")
             ],
             RequestRows =
             [
@@ -1148,19 +1154,19 @@ public sealed class SchedulerTests
             LectorRows =
             [
                 // Row 2: Attended with all 6 availability fields blank -> VALID (defaults to harian_kapan_saja & mingguan_kapan_saja)
-                new() { SourceRowNumber = 2, Name = "Attended All Blank", AttendedMonthlyMeeting = "Ya", ExcusedMonthlyMeeting = "Tidak" },
+                new() { SourceRowNumber = 2, Name = "Attended All Blank", Gender = "Laki-laki", AttendedMonthlyMeeting = "Ya", ExcusedMonthlyMeeting = "Tidak" },
                 // Row 3: Attended with HarianPagi=Ya and Mingguan group all blank -> VALID (HarianPagi only, Mingguan Kapan Saja default)
-                new() { SourceRowNumber = 3, Name = "Attended Blank Mingguan", AttendedMonthlyMeeting = "Ya", ExcusedMonthlyMeeting = "Tidak", HarianPagi = "Ya" },
+                new() { SourceRowNumber = 3, Name = "Attended Blank Mingguan", Gender = "Perempuan", AttendedMonthlyMeeting = "Ya", ExcusedMonthlyMeeting = "Tidak", HarianPagi = "Ya" },
                 // Row 4: Attended with all 3 Harian explicitly Tidak -> ERROR (explicit opt-out)
-                new() { SourceRowNumber = 4, Name = "Attended Explicit No Harian", AttendedMonthlyMeeting = "Ya", ExcusedMonthlyMeeting = "Tidak", HarianPagi = "Tidak", HarianSore = "Tidak", HarianKapanSaja = "Tidak" },
+                new() { SourceRowNumber = 4, Name = "Attended Explicit No Harian", Gender = "Laki-laki", AttendedMonthlyMeeting = "Ya", ExcusedMonthlyMeeting = "Tidak", HarianPagi = "Tidak", HarianSore = "Tidak", HarianKapanSaja = "Tidak" },
                 // Row 5: Attended with all 3 Mingguan explicitly Tidak -> ERROR (explicit opt-out)
-                new() { SourceRowNumber = 5, Name = "Attended Explicit No Mingguan", AttendedMonthlyMeeting = "Ya", ExcusedMonthlyMeeting = "Tidak", MingguanPagi = "Tidak", MingguanSore = "Tidak", MingguanKapanSaja = "Tidak" },
+                new() { SourceRowNumber = 5, Name = "Attended Explicit No Mingguan", Gender = "Perempuan", AttendedMonthlyMeeting = "Ya", ExcusedMonthlyMeeting = "Tidak", MingguanPagi = "Tidak", MingguanSore = "Tidak", MingguanKapanSaja = "Tidak" },
                 // Row 6: Excused with all 3 Harian explicitly Tidak -> ERROR (explicit opt-out)
-                new() { SourceRowNumber = 6, Name = "Excused Explicit No Harian", AttendedMonthlyMeeting = "Tidak", ExcusedMonthlyMeeting = "Ya", HarianPagi = "Tidak", HarianSore = "Tidak", HarianKapanSaja = "Tidak" },
+                new() { SourceRowNumber = 6, Name = "Excused Explicit No Harian", Gender = "Laki-laki", AttendedMonthlyMeeting = "Tidak", ExcusedMonthlyMeeting = "Ya", HarianPagi = "Tidak", HarianSore = "Tidak", HarianKapanSaja = "Tidak" },
                 // Row 7: Excused with all 6 blank -> VALID (Harian defaults to Kapan Saja)
-                new() { SourceRowNumber = 7, Name = "Excused All Blank", AttendedMonthlyMeeting = "Tidak", ExcusedMonthlyMeeting = "Ya" },
+                new() { SourceRowNumber = 7, Name = "Excused All Blank", Gender = "Perempuan", AttendedMonthlyMeeting = "Tidak", ExcusedMonthlyMeeting = "Ya" },
                 // Row 8: Unexcused with all explicitly Tidak -> VALID (unexcused gets 0 duties)
-                new() { SourceRowNumber = 8, Name = "Unexcused Explicit No", AttendedMonthlyMeeting = "Tidak", ExcusedMonthlyMeeting = "Tidak", HarianPagi = "Tidak", HarianSore = "Tidak", HarianKapanSaja = "Tidak", MingguanPagi = "Tidak", MingguanSore = "Tidak", MingguanKapanSaja = "Tidak" }
+                new() { SourceRowNumber = 8, Name = "Unexcused Explicit No", Gender = "Laki-laki", AttendedMonthlyMeeting = "Tidak", ExcusedMonthlyMeeting = "Tidak", HarianPagi = "Tidak", HarianSore = "Tidak", HarianKapanSaja = "Tidak", MingguanPagi = "Tidak", MingguanSore = "Tidak", MingguanKapanSaja = "Tidak" }
             ]
         };
 
@@ -1186,6 +1192,7 @@ public sealed class SchedulerTests
                 {
                     SourceRowNumber = 2,
                     Name = "Maria",
+                    Gender = "Perempuan",
                     AttendedMonthlyMeeting = "Ya",
                     ExcusedMonthlyMeeting = "Tidak",
                     HarianPagi = "Yes",
@@ -1217,6 +1224,7 @@ public sealed class SchedulerTests
                 {
                     SourceRowNumber = 2,
                     Name = "Andi",
+                    Gender = "Laki-laki",
                     AttendedMonthlyMeeting = "Ya",
                     ExcusedMonthlyMeeting = "Tidak",
                     HarianPagi = "kadang",
@@ -1246,6 +1254,7 @@ public sealed class SchedulerTests
                 {
                     SourceRowNumber = 2,
                     Name = "Maria",
+                    Gender = "Perempuan",
                     AttendedMonthlyMeeting = "Ya",
                     ExcusedMonthlyMeeting = "Tidak",
                     HarianPagi = "Ya",
@@ -1257,6 +1266,7 @@ public sealed class SchedulerTests
                 {
                     SourceRowNumber = 3,
                     Name = "Andi",
+                    Gender = "Laki-laki",
                     AttendedMonthlyMeeting = "Ya",
                     ExcusedMonthlyMeeting = "Tidak",
                     HarianKapanSaja = "Ya",
@@ -1268,10 +1278,23 @@ public sealed class SchedulerTests
                 {
                     SourceRowNumber = 4,
                     Name = "Budi",
+                    Gender = "Laki-laki",
                     AttendedMonthlyMeeting = "Ya",
                     ExcusedMonthlyMeeting = "Tidak",
                     HarianSore = "Ya",
                     MingguanSore = "Ya",
+                    HasSpecificRequest = "Tidak"
+                },
+                // Siti: Harian Kapan Saja, Mingguan Kapan Saja (balances gender pool for 1-week cycle)
+                new()
+                {
+                    SourceRowNumber = 5,
+                    Name = "Siti",
+                    Gender = "Perempuan",
+                    AttendedMonthlyMeeting = "Ya",
+                    ExcusedMonthlyMeeting = "Tidak",
+                    HarianKapanSaja = "Ya",
+                    MingguanKapanSaja = "Ya",
                     HasSpecificRequest = "Tidak"
                 }
             ],
@@ -1307,7 +1330,7 @@ public sealed class SchedulerTests
 
         Assert.True(result.IsValid);
         Assert.DoesNotContain(result.Warnings, w => w.Category is ScheduleWarningCategory.QuotaNotMet or ScheduleWarningCategory.AvailabilityConflict);
-        Assert.Equal(3, result.ValidatedLectors.Count);
+        Assert.Equal(4, result.ValidatedLectors.Count);
 
         // Maria NEVER assigned to Harian Sore (17:30) or Mingguan Sore (16:30, 18:30) or excluded 2026-06-01
         Assert.DoesNotContain(result.DailyAssignments, a => a.LectorName == "Maria" && a.Slot.Time == "17:30");
@@ -1334,6 +1357,7 @@ public sealed class SchedulerTests
                 {
                     SourceRowNumber = 2,
                     Name = "Maria",
+                    Gender = "Perempuan",
                     AttendedMonthlyMeeting = "Ya",
                     ExcusedMonthlyMeeting = "Tidak",
                     HarianPagi = "Ya",
@@ -1345,6 +1369,7 @@ public sealed class SchedulerTests
                 {
                     SourceRowNumber = 3,
                     Name = "Andi",
+                    Gender = "Laki-laki",
                     AttendedMonthlyMeeting = "Ya",
                     ExcusedMonthlyMeeting = "Tidak",
                     HarianKapanSaja = "Ya",
@@ -1397,6 +1422,7 @@ public sealed class SchedulerTests
                 {
                     SourceRowNumber = 2,
                     Name = "Maria",
+                    Gender = "Perempuan",
                     AttendedMonthlyMeeting = "Ya",
                     ExcusedMonthlyMeeting = "Tidak",
                     HarianKapanSaja = "Ya",
@@ -1408,6 +1434,7 @@ public sealed class SchedulerTests
                 {
                     SourceRowNumber = 3,
                     Name = "Andi",
+                    Gender = "Laki-laki",
                     AttendedMonthlyMeeting = "Ya",
                     ExcusedMonthlyMeeting = "Tidak",
                     HarianKapanSaja = "Ya",
@@ -1455,6 +1482,7 @@ public sealed class SchedulerTests
                 {
                     SourceRowNumber = 2,
                     Name = "Maria",
+                    Gender = "Perempuan",
                     AttendedMonthlyMeeting = "Ya",
                     ExcusedMonthlyMeeting = "Tidak",
                     HarianKapanSaja = "Ya",
@@ -1465,6 +1493,7 @@ public sealed class SchedulerTests
                 {
                     SourceRowNumber = 3,
                     Name = "Andi",
+                    Gender = "Laki-laki",
                     AttendedMonthlyMeeting = "Ya",
                     ExcusedMonthlyMeeting = "Tidak",
                     HarianKapanSaja = "Ya",
@@ -1475,6 +1504,18 @@ public sealed class SchedulerTests
                 {
                     SourceRowNumber = 4,
                     Name = "Budi",
+                    Gender = "Laki-laki",
+                    AttendedMonthlyMeeting = "Ya",
+                    ExcusedMonthlyMeeting = "Tidak",
+                    HarianKapanSaja = "Ya",
+                    MingguanKapanSaja = "Ya",
+                    HasSpecificRequest = "Tidak"
+                },
+                new()
+                {
+                    SourceRowNumber = 5,
+                    Name = "Siti",
+                    Gender = "Perempuan",
                     AttendedMonthlyMeeting = "Ya",
                     ExcusedMonthlyMeeting = "Tidak",
                     HarianKapanSaja = "Ya",
@@ -1549,6 +1590,7 @@ public sealed class SchedulerTests
                 {
                     SourceRowNumber = 2,
                     Name = "Maria",
+                    Gender = "Perempuan",
                     AttendedMonthlyMeeting = "Ya",
                     ExcusedMonthlyMeeting = "Tidak",
                     HarianKapanSaja = "Ya",
@@ -1615,6 +1657,7 @@ public sealed class SchedulerTests
                 {
                     SourceRowNumber = 2,
                     Name = "Maria",
+                    Gender = "Perempuan",
                     AttendedMonthlyMeeting = "Ya",
                     ExcusedMonthlyMeeting = "Tidak",
                     HarianKapanSaja = "Ya",
@@ -1674,6 +1717,7 @@ public sealed class SchedulerTests
                 {
                     SourceRowNumber = 2,
                     Name = "Maria",
+                    Gender = "Perempuan",
                     AttendedMonthlyMeeting = "Ya",
                     ExcusedMonthlyMeeting = "Tidak",
                     HarianKapanSaja = "Ya",
@@ -1725,6 +1769,7 @@ public sealed class SchedulerTests
                 {
                     SourceRowNumber = 2,
                     Name = "Maria",
+                    Gender = "Perempuan",
                     AttendedMonthlyMeeting = "Ya",
                     ExcusedMonthlyMeeting = "Tidak",
                     HarianKapanSaja = "Ya",
@@ -1776,9 +1821,10 @@ public sealed class SchedulerTests
             RequestsSheetDisplayName = "Specific Requests",
             LectorRows =
             [
-                new() { SourceRowNumber = 2, Name = "Maria", AttendedMonthlyMeeting = "Ya", ExcusedMonthlyMeeting = "Tidak", HarianKapanSaja = "Ya", MingguanKapanSaja = "Ya", HasSpecificRequest = "Ya" },
-                new() { SourceRowNumber = 3, Name = "Andi", AttendedMonthlyMeeting = "Ya", ExcusedMonthlyMeeting = "Tidak", HarianKapanSaja = "Ya", MingguanKapanSaja = "Ya", HasSpecificRequest = "Ya" },
-                new() { SourceRowNumber = 4, Name = "Budi", AttendedMonthlyMeeting = "Ya", ExcusedMonthlyMeeting = "Tidak", HarianKapanSaja = "Ya", MingguanKapanSaja = "Ya", HasSpecificRequest = "Tidak" }
+                new() { SourceRowNumber = 2, Name = "Maria", Gender = "Perempuan", AttendedMonthlyMeeting = "Ya", ExcusedMonthlyMeeting = "Tidak", HarianKapanSaja = "Ya", MingguanKapanSaja = "Ya", HasSpecificRequest = "Ya" },
+                new() { SourceRowNumber = 3, Name = "Andi", Gender = "Laki-laki", AttendedMonthlyMeeting = "Ya", ExcusedMonthlyMeeting = "Tidak", HarianKapanSaja = "Ya", MingguanKapanSaja = "Ya", HasSpecificRequest = "Ya" },
+                new() { SourceRowNumber = 4, Name = "Budi", Gender = "Laki-laki", AttendedMonthlyMeeting = "Ya", ExcusedMonthlyMeeting = "Tidak", HarianKapanSaja = "Ya", MingguanKapanSaja = "Ya", HasSpecificRequest = "Tidak" },
+                new() { SourceRowNumber = 5, Name = "Siti", Gender = "Perempuan", AttendedMonthlyMeeting = "Ya", ExcusedMonthlyMeeting = "Tidak", HarianKapanSaja = "Ya", MingguanKapanSaja = "Ya", HasSpecificRequest = "Tidak" }
             ],
             RequestRows =
             [
@@ -2152,6 +2198,7 @@ public sealed class SchedulerTests
             {
                 SourceRowNumber = i + 1,
                 Name = $"BlankAvail{i:D2}",
+                Gender = i % 2 == 0 ? "Laki-laki" : "Perempuan",
                 AttendedMonthlyMeeting = "Ya",
                 ExcusedMonthlyMeeting = "Tidak"
                 // All 6 availability columns intentionally null/blank
@@ -2200,12 +2247,13 @@ public sealed class SchedulerTests
             LectorRows =
             [
                 // Row 2: Individual period only (harian_pagi = Ya, rest of Harian blank; Mingguan all blank -> default Kapan Saja)
-                new() { SourceRowNumber = 2, Name = "PagiOnly", AttendedMonthlyMeeting = "Ya", HarianPagi = "Ya" },
+                new() { SourceRowNumber = 2, Name = "PagiOnly", Gender = "Laki-laki", AttendedMonthlyMeeting = "Ya", HarianPagi = "Ya" },
                 // Row 3: kapan_saja = Ya overrides explicit Tidak on individual periods
                 new()
                 {
                     SourceRowNumber = 3,
                     Name = "KapanSajaOverride",
+                    Gender = "Perempuan",
                     AttendedMonthlyMeeting = "Ya",
                     HarianPagi = "Tidak",
                     HarianSore = "Tidak",
@@ -2375,18 +2423,19 @@ public sealed class SchedulerTests
             LectorRows =
             [
                 // 1. Ya / Tidak / Tidak -> Normal Attended (min 1/1, no max)
-                new RawLectorInputRow { SourceRowNumber = 2, Name = "AttendedNormal", AttendedMonthlyMeeting = "Ya", ExcusedMonthlyMeeting = "Tidak", SedangCuti = "Tidak" },
+                new RawLectorInputRow { SourceRowNumber = 2, Name = "AttendedNormal", Gender = "Laki-laki", AttendedMonthlyMeeting = "Ya", ExcusedMonthlyMeeting = "Tidak", SedangCuti = "Tidak" },
                 // 2. Ya / blank / blank -> Normal Attended (blank sedang_cuti = Tidak)
-                new RawLectorInputRow { SourceRowNumber = 3, Name = "AttendedBlankCuti", AttendedMonthlyMeeting = "Ya", ExcusedMonthlyMeeting = "", SedangCuti = "   " },
+                new RawLectorInputRow { SourceRowNumber = 3, Name = "AttendedBlankCuti", Gender = "Perempuan", AttendedMonthlyMeeting = "Ya", ExcusedMonthlyMeeting = "", SedangCuti = "   " },
                 // 3. Tidak / Ya / Tidak -> Excused (max 1 Harian, 0 Mingguan)
-                new RawLectorInputRow { SourceRowNumber = 4, Name = "ExcusedNormal", AttendedMonthlyMeeting = "Tidak", ExcusedMonthlyMeeting = "Ya", SedangCuti = "Tidak" },
+                new RawLectorInputRow { SourceRowNumber = 4, Name = "ExcusedNormal", Gender = "Laki-laki", AttendedMonthlyMeeting = "Tidak", ExcusedMonthlyMeeting = "Ya", SedangCuti = "Tidak" },
                 // 4. Tidak / Tidak / Tidak -> Unexcused (0 / 0)
-                new RawLectorInputRow { SourceRowNumber = 5, Name = "UnexcusedNormal", AttendedMonthlyMeeting = "Tidak", ExcusedMonthlyMeeting = "Tidak", SedangCuti = "Tidak" },
+                new RawLectorInputRow { SourceRowNumber = 5, Name = "UnexcusedNormal", Gender = "Perempuan", AttendedMonthlyMeeting = "Tidak", ExcusedMonthlyMeeting = "Tidak", SedangCuti = "Tidak" },
                 // 5. Ya / Tidak / Ya -> OnLeave (0 / 0, overrides attended TB, explicit Tidak availability allowed)
                 new RawLectorInputRow
                 {
                     SourceRowNumber = 6,
                     Name = "AttendedOnLeave",
+                    Gender = "Perempuan",
                     AttendedMonthlyMeeting = "Ya",
                     ExcusedMonthlyMeeting = "Tidak",
                     SedangCuti = "Ya",
@@ -2398,9 +2447,9 @@ public sealed class SchedulerTests
                     MingguanKapanSaja = "Tidak"
                 },
                 // 6. Tidak / Ya / Ya -> OnLeave (0 / 0, overrides excused)
-                new RawLectorInputRow { SourceRowNumber = 7, Name = "ExcusedOnLeave", AttendedMonthlyMeeting = "Tidak", ExcusedMonthlyMeeting = "Ya", SedangCuti = "  yEs " },
+                new RawLectorInputRow { SourceRowNumber = 7, Name = "ExcusedOnLeave", Gender = "Laki-laki", AttendedMonthlyMeeting = "Tidak", ExcusedMonthlyMeeting = "Ya", SedangCuti = "  yEs " },
                 // 7. Tidak / Tidak / Ya -> OnLeave (0 / 0)
-                new RawLectorInputRow { SourceRowNumber = 8, Name = "UnexcusedOnLeave", AttendedMonthlyMeeting = "", ExcusedMonthlyMeeting = "", SedangCuti = "TRUE" }
+                new RawLectorInputRow { SourceRowNumber = 8, Name = "UnexcusedOnLeave", Gender = "Perempuan", AttendedMonthlyMeeting = "", ExcusedMonthlyMeeting = "", SedangCuti = "TRUE" }
             ]
         };
 
@@ -2453,11 +2502,11 @@ public sealed class SchedulerTests
             LectorRows =
             [
                 // Ya / Ya / Ya -> still invalid combination
-                new RawLectorInputRow { SourceRowNumber = 2, Name = "BothTrueOnLeave", AttendedMonthlyMeeting = "Ya", ExcusedMonthlyMeeting = "Ya", SedangCuti = "Ya" },
+                new RawLectorInputRow { SourceRowNumber = 2, Name = "BothTrueOnLeave", Gender = "Laki-laki", AttendedMonthlyMeeting = "Ya", ExcusedMonthlyMeeting = "Ya", SedangCuti = "Ya" },
                 // Ya / Ya / Tidak -> still invalid combination
-                new RawLectorInputRow { SourceRowNumber = 3, Name = "BothTrueNotOnLeave", AttendedMonthlyMeeting = "Ya", ExcusedMonthlyMeeting = "Ya", SedangCuti = "Tidak" },
+                new RawLectorInputRow { SourceRowNumber = 3, Name = "BothTrueNotOnLeave", Gender = "Perempuan", AttendedMonthlyMeeting = "Ya", ExcusedMonthlyMeeting = "Ya", SedangCuti = "Tidak" },
                 // Invalid non-empty sedang_cuti token
-                new RawLectorInputRow { SourceRowNumber = 4, Name = "InvalidCuti", AttendedMonthlyMeeting = "Ya", ExcusedMonthlyMeeting = "Tidak", SedangCuti = "Cuti 2 minggu" }
+                new RawLectorInputRow { SourceRowNumber = 4, Name = "InvalidCuti", Gender = "Laki-laki", AttendedMonthlyMeeting = "Ya", ExcusedMonthlyMeeting = "Tidak", SedangCuti = "Cuti 2 minggu" }
             ]
         };
 
@@ -2475,14 +2524,14 @@ public sealed class SchedulerTests
         {
             LectorRows =
             [
-                new RawLectorInputRow { SourceRowNumber = 2, Name = "L1", AttendedMonthlyMeeting = "Ya", SedangCuti = " ya " },
-                new RawLectorInputRow { SourceRowNumber = 3, Name = "L2", AttendedMonthlyMeeting = "Ya", SedangCuti = "YES" },
-                new RawLectorInputRow { SourceRowNumber = 4, Name = "L3", AttendedMonthlyMeeting = "Ya", SedangCuti = " true " },
-                new RawLectorInputRow { SourceRowNumber = 5, Name = "L4", AttendedMonthlyMeeting = "Ya", SedangCuti = " tidak " },
-                new RawLectorInputRow { SourceRowNumber = 6, Name = "L5", AttendedMonthlyMeeting = "Ya", SedangCuti = "NO" },
-                new RawLectorInputRow { SourceRowNumber = 7, Name = "L6", AttendedMonthlyMeeting = "Ya", SedangCuti = "False" },
-                new RawLectorInputRow { SourceRowNumber = 8, Name = "L7", AttendedMonthlyMeeting = "Ya", SedangCuti = null },
-                new RawLectorInputRow { SourceRowNumber = 9, Name = "L8", AttendedMonthlyMeeting = "Ya", SedangCuti = "   " }
+                new RawLectorInputRow { SourceRowNumber = 2, Name = "L1", Gender = "Laki-laki", AttendedMonthlyMeeting = "Ya", SedangCuti = " ya " },
+                new RawLectorInputRow { SourceRowNumber = 3, Name = "L2", Gender = "Perempuan", AttendedMonthlyMeeting = "Ya", SedangCuti = "YES" },
+                new RawLectorInputRow { SourceRowNumber = 4, Name = "L3", Gender = "Laki-laki", AttendedMonthlyMeeting = "Ya", SedangCuti = " true " },
+                new RawLectorInputRow { SourceRowNumber = 5, Name = "L4", Gender = "Perempuan", AttendedMonthlyMeeting = "Ya", SedangCuti = " tidak " },
+                new RawLectorInputRow { SourceRowNumber = 6, Name = "L5", Gender = "Laki-laki", AttendedMonthlyMeeting = "Ya", SedangCuti = "NO" },
+                new RawLectorInputRow { SourceRowNumber = 7, Name = "L6", Gender = "Perempuan", AttendedMonthlyMeeting = "Ya", SedangCuti = "False" },
+                new RawLectorInputRow { SourceRowNumber = 8, Name = "L7", Gender = "Laki-laki", AttendedMonthlyMeeting = "Ya", SedangCuti = null },
+                new RawLectorInputRow { SourceRowNumber = 9, Name = "L8", Gender = "Perempuan", AttendedMonthlyMeeting = "Ya", SedangCuti = "   " }
             ]
         };
 
@@ -2514,6 +2563,7 @@ public sealed class SchedulerTests
             {
                 SourceRowNumber = i + 1,
                 Name = $"Active{i:D2}",
+                Gender = i % 2 == 0 ? "Laki-laki" : "Perempuan",
                 AttendedMonthlyMeeting = "Ya",
                 ExcusedMonthlyMeeting = "Tidak",
                 SedangCuti = "Tidak"
@@ -2525,6 +2575,7 @@ public sealed class SchedulerTests
         {
             SourceRowNumber = 14,
             Name = "AttendedCuti",
+            Gender = "Perempuan",
             AttendedMonthlyMeeting = "Ya",
             ExcusedMonthlyMeeting = "Tidak",
             SedangCuti = "Ya",
@@ -2537,6 +2588,7 @@ public sealed class SchedulerTests
         {
             SourceRowNumber = 15,
             Name = "ExcusedCuti",
+            Gender = "Laki-laki",
             AttendedMonthlyMeeting = "Tidak",
             ExcusedMonthlyMeeting = "Ya",
             SedangCuti = "Ya",
@@ -2548,6 +2600,7 @@ public sealed class SchedulerTests
         {
             SourceRowNumber = 16,
             Name = "ExcusedActive",
+            Gender = "Perempuan",
             AttendedMonthlyMeeting = "Tidak",
             ExcusedMonthlyMeeting = "Ya",
             SedangCuti = "Tidak",
@@ -2559,6 +2612,7 @@ public sealed class SchedulerTests
         {
             SourceRowNumber = 17,
             Name = "UnexcusedWithPrefs",
+            Gender = "Laki-laki",
             AttendedMonthlyMeeting = "Tidak",
             ExcusedMonthlyMeeting = "Tidak",
             SedangCuti = "",
@@ -2623,17 +2677,17 @@ public sealed class SchedulerTests
             LectorRows =
             [
                 // Attended + blank availability => Kapan Saja (Default: ...)
-                new RawLectorInputRow { SourceRowNumber = 2, Name = "AttendedDefault", AttendedMonthlyMeeting = "Ya" },
+                new RawLectorInputRow { SourceRowNumber = 2, Name = "AttendedDefault", Gender = "Laki-laki", AttendedMonthlyMeeting = "Ya" },
                 // Excused + Harian Pagi, blank Mingguan => retains existing display
-                new RawLectorInputRow { SourceRowNumber = 3, Name = "ExcusedPagi", ExcusedMonthlyMeeting = "Ya", HarianPagi = "Ya" },
+                new RawLectorInputRow { SourceRowNumber = 3, Name = "ExcusedPagi", Gender = "Perempuan", ExcusedMonthlyMeeting = "Ya", HarianPagi = "Ya" },
                 // Unexcused + blank availability (would otherwise default to Kapan Saja) => MUST be Tidak Eligible
-                new RawLectorInputRow { SourceRowNumber = 4, Name = "UnexcusedBlank", AttendedMonthlyMeeting = "", ExcusedMonthlyMeeting = "" },
+                new RawLectorInputRow { SourceRowNumber = 4, Name = "UnexcusedBlank", Gender = "Laki-laki", AttendedMonthlyMeeting = "", ExcusedMonthlyMeeting = "" },
                 // Attended + sedang_cuti = Ya + blank availability => MUST be Tidak Eligible
-                new RawLectorInputRow { SourceRowNumber = 5, Name = "AttendedCutiBlank", AttendedMonthlyMeeting = "Ya", SedangCuti = "Ya" },
+                new RawLectorInputRow { SourceRowNumber = 5, Name = "AttendedCutiBlank", Gender = "Perempuan", AttendedMonthlyMeeting = "Ya", SedangCuti = "Ya" },
                 // Attended + sedang_cuti = Ya + explicit Kapan Saja => MUST still be Tidak Eligible
-                new RawLectorInputRow { SourceRowNumber = 6, Name = "AttendedCutiExplicit", AttendedMonthlyMeeting = "Ya", SedangCuti = "Ya", HarianKapanSaja = "Ya", MingguanKapanSaja = "Ya" },
+                new RawLectorInputRow { SourceRowNumber = 6, Name = "AttendedCutiExplicit", Gender = "Laki-laki", AttendedMonthlyMeeting = "Ya", SedangCuti = "Ya", HarianKapanSaja = "Ya", MingguanKapanSaja = "Ya" },
                 // Excused + sedang_cuti = Ya => MUST be Tidak Eligible
-                new RawLectorInputRow { SourceRowNumber = 7, Name = "ExcusedCuti", ExcusedMonthlyMeeting = "Ya", SedangCuti = "Ya", HarianSore = "Ya" }
+                new RawLectorInputRow { SourceRowNumber = 7, Name = "ExcusedCuti", Gender = "Perempuan", ExcusedMonthlyMeeting = "Ya", SedangCuti = "Ya", HarianSore = "Ya" }
             ]
         };
 
@@ -2665,5 +2719,256 @@ public sealed class SchedulerTests
         Assert.Equal("Unexcused", validation.Lectors.Single(l => l.Name == "UnexcusedBlank").FormatEligibilityDisplay());
         Assert.Equal("On Leave (Sedang Cuti)", validation.Lectors.Single(l => l.Name == "AttendedCutiBlank").FormatEligibilityDisplay());
         Assert.Equal("On Leave (Sedang Cuti)", validation.Lectors.Single(l => l.Name == "ExcusedCuti").FormatEligibilityDisplay());
+    }
+
+    [Fact]
+    public void Validator_Gender_RequiresValidValue_NormalizesCaseAndWhitespace_AndNeverInfersFromName()
+    {
+        var validBatch = new ScheduleInputBatch
+        {
+            HasGeneralAvailabilityColumns = true,
+            LectorRows =
+            [
+                new RawLectorInputRow { SourceRowNumber = 2, Name = "Andi", Gender = "  laki-laki ", AttendedMonthlyMeeting = "Ya" },
+                new RawLectorInputRow { SourceRowNumber = 3, Name = "Maria", Gender = " PEREMPUAN ", AttendedMonthlyMeeting = "Ya" },
+                new RawLectorInputRow { SourceRowNumber = 4, Name = "Budi", Gender = "Laki-Laki", AttendedMonthlyMeeting = "Tidak", ExcusedMonthlyMeeting = "Ya" }
+            ]
+        };
+
+        ScheduleValidationResult valid = _validator.Validate(validBatch);
+        Assert.True(valid.IsValid, string.Join("; ", valid.Errors.Select(e => e.FormattedMessage)));
+        Assert.Equal(LectorGender.LakiLaki, valid.Lectors[0].Gender);
+        Assert.Equal("Laki-laki", valid.Lectors[0].FormatGenderDisplay());
+        Assert.Equal(LectorGender.Perempuan, valid.Lectors[1].Gender);
+        Assert.Equal("Perempuan", valid.Lectors[1].FormatGenderDisplay());
+        Assert.Equal(LectorGender.LakiLaki, valid.Lectors[2].Gender);
+
+        // Missing or invalid gender MUST error and NEVER be inferred from Indonesian names
+        var invalidBatch = new ScheduleInputBatch
+        {
+            HasGeneralAvailabilityColumns = true,
+            LectorRows =
+            [
+                new RawLectorInputRow { SourceRowNumber = 2, Name = "Maria", Gender = null, AttendedMonthlyMeeting = "Ya" },
+                new RawLectorInputRow { SourceRowNumber = 3, Name = "Budi", Gender = "   ", AttendedMonthlyMeeting = "Ya" },
+                new RawLectorInputRow { SourceRowNumber = 4, Name = "Andi", Gender = "Male", AttendedMonthlyMeeting = "Ya" },
+                new RawLectorInputRow { SourceRowNumber = 5, Name = "Siti", Gender = "P", AttendedMonthlyMeeting = "Ya" },
+                new RawLectorInputRow { SourceRowNumber = 6, Name = "Dedi", Gender = "Laki", AttendedMonthlyMeeting = "Ya" }
+            ]
+        };
+
+        ScheduleValidationResult invalid = _validator.Validate(invalidBatch);
+        Assert.False(invalid.IsValid);
+        Assert.Equal(5, invalid.Errors.Count);
+        Assert.All(invalid.Errors, e =>
+        {
+            Assert.Equal("Lectors", e.SheetName);
+            Assert.Equal("gender", e.FieldName);
+            Assert.Contains("Laki-laki", e.Message, StringComparison.Ordinal);
+            Assert.Contains("Perempuan", e.Message, StringComparison.Ordinal);
+        });
+    }
+
+    [Fact]
+    public void WeeklyMass_GenderPairing_EnforcesOneMaleAndOneFemalePerSlot_NeverSameGenderOrDuplicate()
+    {
+        // 8 Laki-laki + 8 Perempuan over 4 weeks (24 Weekly slots = 48 positions)
+        var lectors = new List<RawLectorInputRow>();
+        for (int i = 1; i <= 8; i++)
+        {
+            lectors.Add(Lector(i + 1, $"Pria{i:D2}", "Ya", "Tidak", gender: "Laki-laki"));
+            lectors.Add(Lector(i + 9, $"Wanita{i:D2}", "Ya", "Tidak", gender: "Perempuan"));
+        }
+
+        var batch = new ScheduleInputBatch
+        {
+            HasGeneralAvailabilityColumns = true,
+            LectorRows = lectors
+        };
+
+        ScheduleGenerationResult result = _generator.Generate(
+            batch,
+            ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 4));
+
+        Assert.True(result.IsValid, string.Join("; ", result.ValidationErrors.Select(e => e.FormattedMessage)));
+        Assert.Empty(result.Warnings);
+        Assert.Equal(48, result.FilledWeeklyPositions);
+
+        Dictionary<string, LectorGender> genderByName = result.ValidatedLectors.ToDictionary(l => l.Name, l => l.Gender);
+
+        Assert.All(result.WeeklyAssignments, a =>
+        {
+            Assert.True(a.IsFullyFilled);
+            Assert.NotNull(a.Lector1Name);
+            Assert.NotNull(a.Lector2Name);
+            Assert.NotEqual(a.Lector1Name, a.Lector2Name);
+            Assert.NotNull(a.Lector1Gender);
+            Assert.NotNull(a.Lector2Gender);
+            Assert.NotEqual(a.Lector1Gender, a.Lector2Gender);
+            Assert.Equal(LectorGender.LakiLaki, a.Lector1Gender);
+            Assert.Equal(LectorGender.Perempuan, a.Lector2Gender);
+            Assert.Equal(genderByName[a.Lector1Name!], a.Lector1Gender);
+            Assert.Equal(genderByName[a.Lector2Name!], a.Lector2Gender);
+            Assert.Null(a.UnfilledReason);
+        });
+
+        // Fairness preserved across both genders
+        Assert.Equal(0, result.WorkloadMetrics.WeeklySpread);
+    }
+
+    [Fact]
+    public void WeeklyMass_GenderPairing_LeavesUnfillableSlotsCompletelyUnfilledWithConflictWarning_WhenOnlyOneGenderAvailable()
+    {
+        // Case A: Only Laki-laki lectors exist (6 Laki-laki, 0 Perempuan) -> 0 Weekly slots filled, no partial 1-lector slots
+        var malesOnly = Enumerable.Range(1, 6)
+            .Select(i => Lector(i + 1, $"Pria{i:D2}", "Ya", "Tidak", gender: "Laki-laki"))
+            .ToList();
+
+        ScheduleGenerationResult maleOnlyResult = _generator.Generate(
+            new ScheduleInputBatch { HasGeneralAvailabilityColumns = true, LectorRows = malesOnly },
+            ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 1));
+
+        Assert.True(maleOnlyResult.IsValid);
+        Assert.Equal(0, maleOnlyResult.FilledWeeklyPositions);
+        Assert.All(maleOnlyResult.WeeklyAssignments, a =>
+        {
+            Assert.Null(a.Lector1Name);
+            Assert.Null(a.Lector2Name);
+            Assert.False(a.IsFullyFilled);
+            Assert.NotNull(a.UnfilledReason);
+            Assert.Contains("Perempuan", a.UnfilledReason!, StringComparison.OrdinalIgnoreCase);
+        });
+        Assert.Contains(maleOnlyResult.Warnings, w =>
+            w.Category == ScheduleWarningCategory.InsufficientSlots &&
+            w.Message.Contains("Perempuan", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(maleOnlyResult.Warnings, w =>
+            w.Category == ScheduleWarningCategory.UnfilledSlot &&
+            w.Message.Contains("pairing", StringComparison.OrdinalIgnoreCase));
+
+        // Case B: Scarcity — 6 Laki-laki + 2 Perempuan in 1 week -> exactly 2 complete pairs (4 positions), 4 completely unfilled slots
+        var scarcePool = new List<RawLectorInputRow>();
+        for (int i = 1; i <= 6; i++)
+        {
+            scarcePool.Add(Lector(i + 1, $"Pria{i:D2}", "Ya", "Tidak", gender: "Laki-laki"));
+        }
+        scarcePool.Add(Lector(8, "Wanita01", "Ya", "Tidak", gender: "Perempuan"));
+        scarcePool.Add(Lector(9, "Wanita02", "Ya", "Tidak", gender: "Perempuan"));
+
+        ScheduleGenerationResult scarceResult = _generator.Generate(
+            new ScheduleInputBatch { HasGeneralAvailabilityColumns = true, LectorRows = scarcePool },
+            ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 1));
+
+        Assert.True(scarceResult.IsValid);
+        Assert.Equal(4, scarceResult.FilledWeeklyPositions); // 2 full pairs
+        Assert.Equal(2, scarceResult.WeeklyAssignments.Count(a => a.IsFullyFilled));
+        Assert.Equal(4, scarceResult.WeeklyAssignments.Count(a => a.Lector1Name is null && a.Lector2Name is null));
+        // NEVER a partial 1-lector assignment
+        Assert.DoesNotContain(scarceResult.WeeklyAssignments, a => (a.Lector1Name is null) != (a.Lector2Name is null));
+        // Every filled slot is 1 Laki-laki + 1 Perempuan
+        Assert.All(scarceResult.WeeklyAssignments.Where(a => a.IsFullyFilled), a =>
+        {
+            Assert.Equal(LectorGender.LakiLaki, a.Lector1Gender);
+            Assert.Equal(LectorGender.Perempuan, a.Lector2Gender);
+        });
+        // Unfilled slots carry clear conflict warning & UnfilledReason
+        Assert.All(scarceResult.WeeklyAssignments.Where(a => !a.IsFullyFilled), a =>
+            Assert.False(string.IsNullOrWhiteSpace(a.UnfilledReason)));
+        Assert.Equal(4, scarceResult.Warnings.Count(w => w.Category == ScheduleWarningCategory.UnfilledSlot));
+    }
+
+    [Fact]
+    public void WeeklyMass_GenderPairing_NeverUsesIneligibleOrExcludedLectorsToCompletePair()
+    {
+        // 2 eligible Laki-laki, 0 eligible Perempuan (one Perempuan is OnLeave, one is Excused, one is Unexcused, one excludes Mingguan)
+        var batch = new ScheduleInputBatch
+        {
+            HasGeneralAvailabilityColumns = true,
+            LectorRows =
+            [
+                Lector(2, "PriaAktif1", "Ya", "Tidak", gender: "Laki-laki"),
+                Lector(3, "PriaAktif2", "Ya", "Tidak", gender: "Laki-laki"),
+                new RawLectorInputRow { SourceRowNumber = 4, Name = "WanitaCuti", Gender = "Perempuan", AttendedMonthlyMeeting = "Ya", SedangCuti = "Ya" },
+                Lector(5, "WanitaIzin", "Tidak", "Ya", gender: "Perempuan"),
+                Lector(6, "WanitaAbsen", "Tidak", "Tidak", gender: "Perempuan"),
+                Lector(7, "WanitaExclude", "Ya", "Tidak", gender: "Perempuan")
+            ],
+            RequestRows =
+            [
+                Request(2, "WanitaExclude", "exclude", massType: "mingguan")
+            ]
+        };
+
+        ScheduleGenerationResult result = _generator.Generate(
+            batch,
+            ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 1));
+
+        Assert.True(result.IsValid);
+        Assert.Equal(0, result.FilledWeeklyPositions);
+        Assert.All(result.WeeklyAssignments, a =>
+        {
+            Assert.Null(a.Lector1Name);
+            Assert.Null(a.Lector2Name);
+            Assert.False(string.IsNullOrWhiteSpace(a.UnfilledReason));
+        });
+        foreach (string forbidden in new[] { "WanitaCuti", "WanitaIzin", "WanitaAbsen", "WanitaExclude" })
+        {
+            Assert.DoesNotContain(result.WeeklyAssignments, a => a.Lector1Name == forbidden || a.Lector2Name == forbidden);
+        }
+    }
+
+    [Fact]
+    public void WeeklyMass_GenderPairing_EnforcesWeeklyMaxOnePerWeek_AndChecksPerGenderCapacity()
+    {
+        // 10 Laki-laki + 4 Perempuan -> 14 total (>= 12), yet Perempuan < 6 so weekly per-gender capacity warning MUST fire
+        // and each Perempuan can still serve AT MOST 1 Weekly Mass per week.
+        var lectors = new List<RawLectorInputRow>();
+        for (int i = 1; i <= 10; i++)
+        {
+            lectors.Add(Lector(i + 1, $"Pria{i:D2}", "Ya", "Tidak", gender: "Laki-laki"));
+        }
+        for (int i = 1; i <= 4; i++)
+        {
+            lectors.Add(Lector(i + 11, $"Wanita{i:D2}", "Ya", "Tidak", gender: "Perempuan"));
+        }
+
+        ScheduleGenerationResult result = _generator.Generate(
+            new ScheduleInputBatch { HasGeneralAvailabilityColumns = true, LectorRows = lectors },
+            ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 2));
+
+        Assert.True(result.IsValid);
+        Assert.Contains(result.Warnings, w =>
+            w.Category == ScheduleWarningCategory.InsufficientSlots &&
+            w.Message.Contains("Perempuan", StringComparison.OrdinalIgnoreCase));
+
+        // Max 4 pairs per week * 2 weeks = 8 pairs = 16 filled positions
+        Assert.Equal(16, result.FilledWeeklyPositions);
+
+        // Verify strict max-1-per-week per lector
+        foreach (int week in new[] { 1, 2 })
+        {
+            List<string> assignedInWeek = result.WeeklyAssignments
+                .Where(a => a.Slot.Week == week && a.IsFullyFilled)
+                .SelectMany(a => new[] { a.Lector1Name!, a.Lector2Name! })
+                .ToList();
+            Assert.Equal(assignedInWeek.Count, assignedInWeek.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        }
+    }
+
+    [Fact]
+    public void DailyMass_RemainsCompletelyUnaffectedByGender()
+    {
+        // All-male pool (6 Laki-laki, 0 Perempuan) -> Daily Mass fills 100% of 17 slots with zero gender restrictions
+        var malesOnly = Enumerable.Range(1, 6)
+            .Select(i => Lector(i + 1, $"PriaHarian{i:D2}", "Ya", "Tidak", gender: "Laki-laki"))
+            .ToList();
+
+        ScheduleGenerationResult result = _generator.Generate(
+            new ScheduleInputBatch { HasGeneralAvailabilityColumns = true, LectorRows = malesOnly },
+            ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 1));
+
+        Assert.True(result.IsValid);
+        Assert.Equal(17, result.FilledDailySlots);
+        Assert.All(result.DailyAssignments, a => Assert.False(string.IsNullOrWhiteSpace(a.LectorName)));
+        Assert.True(result.WorkloadMetrics.DailySpread <= 1);
     }
 }
