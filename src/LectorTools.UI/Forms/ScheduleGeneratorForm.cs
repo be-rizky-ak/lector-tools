@@ -1318,7 +1318,9 @@ internal sealed class ScheduleGeneratorForm : Form
         grid.Columns[2].FillWeight = 11;
         grid.Columns[3].FillWeight = 7;
         grid.Columns[4].FillWeight = 14;
+        grid.Columns[4].ToolTipText = "Weekly Mass pairing allows Laki-laki + Perempuan or Perempuan + Perempuan (Laki-laki + Laki-laki is disallowed).";
         grid.Columns[5].FillWeight = 14;
+        grid.Columns[5].ToolTipText = "Weekly Mass pairing allows Laki-laki + Perempuan or Perempuan + Perempuan (Laki-laki + Laki-laki is disallowed).";
         grid.Columns[6].FillWeight = 31;
         grid.Columns[7].FillWeight = 8;
 
