@@ -6,7 +6,7 @@ namespace LectorTools.Infrastructure.Excel;
 /// <summary>
 /// Generates a standardized downloadable Automated Duty Scheduler input template (.xlsx)
 /// containing:
-/// 1. 'Lectors' (attendance eligibility, sedang_cuti leave status, Harian &amp; Mingguan general availability, has_specific_request flag)
+/// 1. 'Lectors' (name, required gender, attendance eligibility, sedang_cuti leave status, Harian &amp; Mingguan general availability, has_specific_request flag)
 /// 2. 'Specific Requests' (user-friendly individual request overrides with automatic lector_name dropdown)
 /// 3. 'Examples' (reference-only examples, ignored on import)
 /// 4. 'Instructions' (Indonesian-guided workflow and column reference, ignored on import)
@@ -99,6 +99,20 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
             "ID internal dibuat otomatis saat impor. Lektor dengan has_specific_request = Ya otomatis muncul di baris sejajar (baris 2-200) sheet 'Specific Requests' dan di dropdown baris tambahan (202-1000).",
             "Maria",
             22.0),
+        new(
+            LectorsSheetName,
+            "gender",
+            ColumnTier.Required,
+            "Wajib / Required",
+            "gender (Wajib — Laki-laki / Perempuan)",
+            "Wajib diisi untuk setiap lektor: pilih 'Laki-laki' atau 'Perempuan' dari dropdown. Sistem tidak pernah menebak gender dari nama. Setiap slot Misa Mingguan wajib diisi 1 Laki-laki + 1 Perempuan.",
+            "Dropdown: Laki-laki / Perempuan (wajib; tidak peka huruf besar/kecil saat impor).",
+            "Wajib untuk aturan pasangan Misa Mingguan (1 Laki-laki + 1 Perempuan per slot Misa Mingguan). Tidak memengaruhi Misa Harian. Jika kosong atau tidak valid, baris akan ditolak saat impor.",
+            "Perempuan",
+            16.0,
+            DropdownListFormula: "\"Laki-laki,Perempuan\"",
+            DropdownErrorTitle: "Gender Tidak Valid",
+            DropdownErrorMessage: "Pilih 'Laki-laki' atau 'Perempuan'."),
         new(
             LectorsSheetName,
             "attended_monthly_meeting",
@@ -496,7 +510,7 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
         for (int r = 2; r <= ValidationLastRow; r++)
         {
             string condition =
-                $"AND({LectorsSheetName}!A{r}<>\"\",OR({LectorsSheetName}!K{r}=TRUE,{LectorsSheetName}!K{r}=1,UPPER(TRIM({LectorsSheetName}!K{r}))=\"YA\",UPPER(TRIM({LectorsSheetName}!K{r}))=\"YES\",UPPER(TRIM({LectorsSheetName}!K{r}))=\"TRUE\"))";
+                $"AND({LectorsSheetName}!A{r}<>\"\",OR({LectorsSheetName}!L{r}=TRUE,{LectorsSheetName}!L{r}=1,UPPER(TRIM({LectorsSheetName}!L{r}))=\"YA\",UPPER(TRIM({LectorsSheetName}!L{r}))=\"YES\",UPPER(TRIM({LectorsSheetName}!L{r}))=\"TRUE\"))";
 
             ws.Cell(r, 1).FormulaA1 = r == 2
                 ? $"IF({condition},1,\"\")"
@@ -533,13 +547,13 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
 
         // Section 1: Primary Auto-Populated Rows (2..200), 1-to-1 row-aligned with Lectors rows 2..200.
         // Row-safe formula:
-        // - Displays Lectors!A{r} immediately when Lectors!K{r} (has_specific_request) is Ya/Yes/TRUE/1
-        // - Preserves Lectors!A{r} if Lectors!K{r} is switched to Tidak while detail cells B{r}:M{r} already have data
+        // - Displays Lectors!A{r} immediately when Lectors!L{r} (has_specific_request) is Ya/Yes/TRUE/1
+        // - Preserves Lectors!A{r} if Lectors!L{r} is switched to Tidak while detail cells B{r}:M{r} already have data
         // - Returns "" when blank or switched to Tidak with empty detail cells (never shifts any other rows)
         for (int r = 2; r <= PrimaryAutoLastRow; r++)
         {
             ws.Cell(r, 1).FormulaA1 =
-                $"IF({LectorsSheetName}!A{r}=\"\",\"\",IF(OR({LectorsSheetName}!K{r}=TRUE,{LectorsSheetName}!K{r}=1,UPPER(TRIM({LectorsSheetName}!K{r}))=\"YA\",UPPER(TRIM({LectorsSheetName}!K{r}))=\"YES\",UPPER(TRIM({LectorsSheetName}!K{r}))=\"TRUE\",COUNTA(B{r}:M{r})>0),{LectorsSheetName}!A{r},\"\"))";
+                $"IF({LectorsSheetName}!A{r}=\"\",\"\",IF(OR({LectorsSheetName}!L{r}=TRUE,{LectorsSheetName}!L{r}=1,UPPER(TRIM({LectorsSheetName}!L{r}))=\"YA\",UPPER(TRIM({LectorsSheetName}!L{r}))=\"YES\",UPPER(TRIM({LectorsSheetName}!L{r}))=\"TRUE\",COUNTA(B{r}:M{r})>0),{LectorsSheetName}!A{r},\"\"))";
         }
 
         // Visual divider banner row (row 201, skipped by importer)
@@ -703,7 +717,7 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
 
         string[] lectorHeaders =
         [
-            "name", "attended_monthly_meeting", "excused_monthly_meeting", "sedang_cuti",
+            "name", "gender", "attended_monthly_meeting", "excused_monthly_meeting", "sedang_cuti",
             "harian_pagi", "harian_sore", "harian_kapan_saja",
             "mingguan_pagi", "mingguan_sore", "mingguan_kapan_saja",
             "has_specific_request", "Keterangan"
@@ -719,12 +733,12 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
 
         string[][] sampleLectors =
         [
-            ["Maria", "Ya", "", "", "Ya", "", "", "Ya", "", "", "Ya", "Hadir: Harian Pagi saja & Mingguan Pagi saja + punya beberapa permintaan khusus (baris utama + baris tambahan 202+)"],
-            ["Andi", "Ya", "", "", "", "", "", "", "", "", "Ya", "Hadir (semua kolom kesanggupan dikosongkan = otomatis Kapan Saja untuk Harian & Mingguan) + permintaan jam pasti 06:00 & rentang tanggal"],
-            ["Budi", "Ya", "Tidak", "Tidak", "Ya", "Ya", "Tidak", "Tidak", "Ya", "Tidak", "Ya", "Hadir (boleh isi 'Tidak' secara eksplisit): Harian Pagi & Sore, Mingguan Sore + pengecualian Misa Mingguan hari Sabtu"],
-            ["Siti", "", "Ya", "", "", "Ya", "", "", "", "", "", "Izin rapat (attended & sedang_cuti kosong = Tidak): maksimal 1 Harian Sore (Mingguan boleh kosong)"],
-            ["Rina", "Ya", "", "Ya", "", "", "", "", "", "", "", "Hadir TB tetapi sedang_cuti = Ya: 0 tugas (Tidak Eligible — cuti selalu mengesampingkan kehadiran TB, tidak wajib isi kesanggupan)"],
-            ["Dedi", "", "", "", "", "", "", "", "", "", "", "Tidak hadir tanpa izin (semua kolom status kosong = Tidak): 0 tugas (Tidak Eligible)"]
+            ["Maria", "Perempuan", "Ya", "", "", "Ya", "", "", "Ya", "", "", "Ya", "Hadir: Harian Pagi saja & Mingguan Pagi saja + punya beberapa permintaan khusus (baris utama + baris tambahan 202+)"],
+            ["Andi", "Laki-laki", "Ya", "", "", "", "", "", "", "", "", "Ya", "Hadir (semua kolom kesanggupan dikosongkan = otomatis Kapan Saja untuk Harian & Mingguan) + permintaan jam pasti 06:00 & rentang tanggal"],
+            ["Budi", "Laki-laki", "Ya", "Tidak", "Tidak", "Ya", "Ya", "Tidak", "Tidak", "Ya", "Tidak", "Ya", "Hadir (boleh isi 'Tidak' secara eksplisit): Harian Pagi & Sore, Mingguan Sore + pengecualian Misa Mingguan hari Sabtu"],
+            ["Siti", "Perempuan", "", "Ya", "", "", "Ya", "", "", "", "", "", "Izin rapat (attended & sedang_cuti kosong = Tidak): maksimal 1 Harian Sore (Mingguan boleh kosong)"],
+            ["Rina", "Perempuan", "Ya", "", "Ya", "", "", "", "", "", "", "", "Hadir TB tetapi sedang_cuti = Ya: 0 tugas (Tidak Eligible — cuti selalu mengesampingkan kehadiran TB, tidak wajib isi kesanggupan)"],
+            ["Dedi", "Laki-laki", "", "", "", "", "", "", "", "", "", "", "Tidak hadir tanpa izin (semua kolom status kosong = Tidak): 0 tugas (Tidak Eligible)"]
         ];
 
         int row = 6;
@@ -821,7 +835,7 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
 
         string[] steps =
         [
-            "1. Isi tabel 'Lectors' (satu baris per lektor, baris 2-200 untuk auto-populate): nama, status rapat bulanan & sedang_cuti (semua opsional, kosong = Tidak), kesanggupan umum Misa Harian & Misa Mingguan (opsional: jika seluruh grup Harian atau Mingguan dibiarkan kosong, otomatis dianggap Kapan Saja untuk lektor eligible), serta penanda has_specific_request.",
+            "1. Isi tabel 'Lectors' (satu baris per lektor, baris 2-200 untuk auto-populate): nama (wajib), gender (wajib: 'Laki-laki' atau 'Perempuan'), status rapat bulanan & sedang_cuti (semua opsional, kosong = Tidak), kesanggupan umum Misa Harian & Misa Mingguan (opsional: jika seluruh grup Harian atau Mingguan dibiarkan kosong, otomatis dianggap Kapan Saja untuk lektor eligible), serta penanda has_specific_request.",
             "2. Jika lektor memiliki kondisi/permintaan khusus, pilih has_specific_request = Ya di sheet 'Lectors'. Nama lektor tersebut OTOMATIS muncul pada baris sejajar (baris 2-200) di sheet 'Specific Requests' tanpa menggeser baris lektor lain.",
             "3. Buka sheet 'Specific Requests' dan lengkapi detail permintaan (request_mode, mass_type, day_of_week Senin-Minggu, time_period atau jam pasti 'time' HH:mm, specific_date, rentang tanggal, week_start/week_end, priority, notes). Untuk permintaan ke-2, ke-3, dst. bagi lektor yang sama, gunakan bagian 'PERMINTAAN TAMBAHAN' di baris 202-1000 dengan memilih nama dari dropdown.",
             "4. Jangan ubah judul kolom di Baris 1 atau hapus rumus otomatis pada Kolom A (baris 2-200). Jika has_specific_request diubah dari Ya ke Tidak saat detail sudah terisi, nama dan data tetap aman di baris tersebut (tidak bergeser/hilang) dan akan ditandai peringatan saat impor.",
@@ -920,9 +934,10 @@ public sealed class ExcelSchedulerTemplateGenerator : ISchedulerTemplateGenerato
 
         string[] rules =
         [
+            "• Gender Wajib & Pasangan Misa Mingguan (Batasan Keras): Kolom 'gender' wajib diisi ('Laki-laki' atau 'Perempuan') untuk setiap lektor — sistem tidak pernah menebak gender dari nama. Setiap slot Misa Mingguan wajib diisi tepat 1 Laki-laki + 1 Perempuan (tidak pernah 2 Laki-laki atau 2 Perempuan, dan tidak mengesampingkan status cuti/kehadiran/exclude). Jika tidak tersedia pasangan valid untuk suatu slot, slot dibiarkan kosong dengan peringatan konflik pasangan yang jelas. Misa Harian tidak terpengaruh oleh gender.",
             "• Status Rapat Bulanan & Cuti (Opsional, kosong = Tidak): Kolom attended_monthly_meeting, excused_monthly_meeting, dan sedang_cuti dibiarkan kosong secara default di template dan sel kosong dianggap 'Tidak' saat impor. sedang_cuti berdiri sendiri dari kehadiran TB bulanan: jika sedang_cuti = Ya, lektor otomatis Tidak Eligible (0 Harian, 0 Mingguan) meskipun hadir TB atau izin, dan tidak wajib mengisi kesanggupan umum. Jika sedang_cuti = Tidak/kosong: Hadir (Ya, kosong/Tidak) => min 1 Harian + min 1 Mingguan; Izin (kosong/Tidak, Ya) => maks 1 Harian, 0 Mingguan; Tidak Hadir (kosong/Tidak, kosong/Tidak) => 0 tugas (Tidak Eligible). attended = Ya & excused = Ya => tetap ditolak.",
             "• Kesanggupan Umum (Opsional — Grup Kosong = Kapan Saja): Keenam kolom kesanggupan bersifat opsional dan tidak error bila dikosongkan. Jika ketiga kolom Harian kosong semua => otomatis dianggap harian_kapan_saja (semua jam Harian). Jika ketiga kolom Mingguan kosong semua => otomatis dianggap mingguan_kapan_saja (semua jam Mingguan). Jika minimal satu kolom dalam grup diisi, sistem menghormati pilihan tersebut (kapan_saja = Ya mengesampingkan pilihan pagi/sore; mengisi semua dengan Tidak secara eksplisit menandakan tidak bersedia untuk jenis Misa tersebut).",
-            "• Aturan Jarak Tugas & Pemerataan Beban (Otomatis): (1) Setiap lektor maksimal 1 tugas Misa Mingguan per minggu jadwal (Sabtu & Minggu digabung; setiap slot Mingguan tetap diisi 2 lektor berbeda). (2) Lektor tidak pernah ditugaskan Misa Harian pada hari yang sama maupun hari berturut-turut (misal Senin & Selasa dilarang; Senin + Rabu + Jumat diperbolehkan). (3) Beban tugas Misa Harian dan Misa Mingguan diseimbangkan secara terpisah di antara lektor yang memenuhi syarat; jika ketidakseimbangan atau slot kosong tak terhindarkan, peringatan ditampilkan sebelum ekspor.",
+            "• Aturan Jarak Tugas & Pemerataan Beban (Otomatis): (1) Setiap lektor maksimal 1 tugas Misa Mingguan per minggu jadwal (Sabtu & Minggu digabung; setiap slot Mingguan wajib diisi 1 Laki-laki + 1 Perempuan; 6 slot/minggu membutuhkan minimal 6 Laki-laki dan 6 Perempuan eligible). (2) Lektor tidak pernah ditugaskan Misa Harian pada hari yang sama maupun hari berturut-turut (misal Senin & Selasa dilarang; Senin + Rabu + Jumat diperbolehkan). (3) Beban tugas Misa Harian dan Misa Mingguan diseimbangkan secara terpisah di antara lektor yang memenuhi syarat; jika ketidakseimbangan atau slot kosong tak terhindarkan, peringatan ditampilkan sebelum ekspor.",
             "• Tata Letak 2 Bagian di 'Specific Requests': Baris 2-200 sejajar 1-ke-1 dengan 'Lectors' (kapasitas auto-populate hingga 199 lektor). Baris 201 adalah pembatas visual (diabaikan saat impor). Baris 202-1000 memakai dropdown =SpecificRequestLectors untuk permintaan ke-2, ke-3, dst. bagi lektor yang sama.",
             "• Aman Saat Ya -> Tidak & Baris Kosong: Mengubah has_specific_request dari Ya ke Tidak tidak pernah menggeser baris lain; jika detail sudah terisi, nama tetap tampil dan sistem memberi peringatan SpecificRequestFlagMismatch. Jika Ya dipilih namun detail masih kosong, impor tetap berjalan dengan peringatan IncompleteSpecificRequest.",
             "• Hari ('day_of_week' Senin-Minggu): Berlaku untuk Misa Harian maupun Mingguan (atau tanpa mass_type). Kombinasi mustahil seperti mingguan + Senin-Jumat, harian + Minggu, mingguan + Sabtu + pagi, harian + Sabtu + sore, atau ketidaksesuaian dengan specific_date akan ditolak saat impor. File lama yang masih memakai kolom 'weekly_day' (Sabtu/Minggu) tetap didukung secara otomatis.",

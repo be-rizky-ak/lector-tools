@@ -20,6 +20,7 @@ public sealed class ExcelSchedulerInputReader : ISchedulerInputReader
     private static readonly string[] RequiredLectorHeaders =
     [
         "name",
+        "gender",
         "attended_monthly_meeting",
         "excused_monthly_meeting"
     ];
@@ -161,6 +162,7 @@ public sealed class ExcelSchedulerInputReader : ISchedulerInputReader
 
             string? lectorId = GetCellString(xlRow, colMap, "lector_id", CellValueKind.Standard);
             string? name = GetCellString(xlRow, colMap, "name", CellValueKind.Standard);
+            string? gender = GetCellString(xlRow, colMap, "gender", CellValueKind.Standard);
             string? attended = GetCellString(xlRow, colMap, "attended_monthly_meeting", CellValueKind.Boolean);
             string? excused = GetCellString(xlRow, colMap, "excused_monthly_meeting", CellValueKind.Boolean);
             string? sedangCuti = GetCellString(xlRow, colMap, "sedang_cuti", CellValueKind.Boolean);
@@ -174,12 +176,13 @@ public sealed class ExcelSchedulerInputReader : ISchedulerInputReader
             string? hasSpecificRequest = GetCellString(xlRow, colMap, "has_specific_request", CellValueKind.Boolean)
                 ?? GetCellString(xlRow, colMap, "has_specific_requests", CellValueKind.Boolean);
 
-            // Skip unused template rows where lector_id & name are blank and all boolean columns
+            // Skip unused template rows where lector_id, name, and gender are blank and all boolean columns
             // (including sedang_cuti) are blank or 'Tidak'/false (supports both blank-by-default templates
-            // and legacy pre-filled rows). Blank-name rows containing non-default values (e.g., 'Ya' or
-            // invalid text) are still passed to validation.
+            // and legacy pre-filled rows). Blank-name rows containing non-default values (e.g., gender, 'Ya',
+            // or invalid text) are still passed to validation.
             if (string.IsNullOrWhiteSpace(lectorId) &&
                 string.IsNullOrWhiteSpace(name) &&
+                string.IsNullOrWhiteSpace(gender) &&
                 SchedulerValueParser.IsBlankOrFalse(attended) &&
                 SchedulerValueParser.IsBlankOrFalse(excused) &&
                 SchedulerValueParser.IsBlankOrFalse(sedangCuti) &&
@@ -199,6 +202,7 @@ public sealed class ExcelSchedulerInputReader : ISchedulerInputReader
                 SourceRowNumber = r,
                 LectorId = lectorId,
                 Name = name,
+                Gender = gender,
                 AttendedMonthlyMeeting = attended,
                 ExcusedMonthlyMeeting = excused,
                 SedangCuti = sedangCuti,
