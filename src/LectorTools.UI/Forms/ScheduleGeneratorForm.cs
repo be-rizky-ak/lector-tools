@@ -26,6 +26,8 @@ internal sealed class ScheduleGeneratorForm : Form
 
     private const int DailyReadingTitleColIndex = 5;
     private const int DailyReadingStatusColIndex = 6;
+    private const int WeeklyReadingTitleColIndex = 6;
+    private const int WeeklyReadingStatusColIndex = 7;
 
     private readonly ISchedulerTemplateGenerator _templateGenerator;
     private readonly ISchedulerInputReader _inputReader;
@@ -355,8 +357,17 @@ internal sealed class ScheduleGeneratorForm : Form
         _dailyGrid.ReadOnly = false;
         _dailyGrid.EditMode = DataGridViewEditMode.EditOnKeystrokeOrF2;
         _dailyGrid.SelectionMode = DataGridViewSelectionMode.CellSelect;
+        _dailyGrid.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.AllCells;
         _dailyGrid.CellEndEdit += HandleDailyGridCellEndEdit;
+        _dailyGrid.EditingControlShowing += (_, e) => EnableMultilineReadingEditor(_dailyGrid, DailyReadingTitleColIndex, e);
+
         _weeklyGrid = CreateReadOnlyGrid();
+        _weeklyGrid.ReadOnly = false;
+        _weeklyGrid.EditMode = DataGridViewEditMode.EditOnKeystrokeOrF2;
+        _weeklyGrid.SelectionMode = DataGridViewSelectionMode.CellSelect;
+        _weeklyGrid.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.AllCells;
+        _weeklyGrid.CellEndEdit += HandleWeeklyGridCellEndEdit;
+        _weeklyGrid.EditingControlShowing += (_, e) => EnableMultilineReadingEditor(_weeklyGrid, WeeklyReadingTitleColIndex, e);
         _summaryGrid = CreateReadOnlyGrid();
         _availabilityGrid = CreateReadOnlyGrid();
         _requestsGrid = CreateReadOnlyGrid();
@@ -728,12 +739,7 @@ internal sealed class ScheduleGeneratorForm : Form
 
                 if (daily.LiturgicalReading is { IsAvailable: true } res)
                 {
-                    row.Cells[DailyReadingTitleColIndex].ToolTipText =
-                        $"{res.LiturgicalSeason}\n" +
-                        $"Bacaan I: {res.BacaanPertama}\n" +
-                        $"Mazmur: {res.MazmurTanggapan}\n" +
-                        (string.IsNullOrWhiteSpace(res.BacaanKedua) ? string.Empty : $"Bacaan II: {res.BacaanKedua}\n") +
-                        $"Injil: {res.BacaanInjil}";
+                    row.Cells[DailyReadingTitleColIndex].ToolTipText = BuildReadingTooltip(res, MassType.Harian);
                 }
 
                 if (!daily.IsFilled)
@@ -752,12 +758,22 @@ internal sealed class ScheduleGeneratorForm : Form
                     weekly.Slot.Time,
                     weekly.Lector1Name ?? "(Unfilled)",
                     weekly.Lector2Name ?? "(Unfilled)",
-                    weekly.ReadingTitle ?? string.Empty);
+                    weekly.ReadingTitle ?? string.Empty,
+                    FormatReadingStatus(weekly.ReadingStatus));
+
+                DataGridViewRow row = _weeklyGrid.Rows[rowIdx];
+                row.Tag = weekly;
+                ApplyReadingStatusCellStyle(row.Cells[WeeklyReadingStatusColIndex], weekly.ReadingStatus);
+
+                if (weekly.LiturgicalReading is { IsAvailable: true } res)
+                {
+                    row.Cells[WeeklyReadingTitleColIndex].ToolTipText = BuildReadingTooltip(res, MassType.Mingguan);
+                }
 
                 if (!weekly.IsFullyFilled)
                 {
-                    _weeklyGrid.Rows[rowIdx].DefaultCellStyle.BackColor = WarningRowTint;
-                    _weeklyGrid.Rows[rowIdx].DefaultCellStyle.ForeColor = WarningTextColor;
+                    row.DefaultCellStyle.BackColor = WarningRowTint;
+                    row.DefaultCellStyle.ForeColor = WarningTextColor;
                 }
             }
 
@@ -1156,6 +1172,63 @@ internal sealed class ScheduleGeneratorForm : Form
         DataGridViewCell statusCell = row.Cells[DailyReadingStatusColIndex];
         statusCell.Value = FormatReadingStatus(daily.ReadingStatus);
         ApplyReadingStatusCellStyle(statusCell, daily.ReadingStatus);
+        _dailyGrid.AutoResizeRow(e.RowIndex, DataGridViewAutoSizeRowMode.AllCells);
+    }
+
+    private void HandleWeeklyGridCellEndEdit(object? sender, DataGridViewCellEventArgs e)
+    {
+        if (e.RowIndex < 0 || e.ColumnIndex != WeeklyReadingTitleColIndex)
+        {
+            return;
+        }
+
+        DataGridViewRow row = _weeklyGrid.Rows[e.RowIndex];
+        if (row.Tag is not WeeklyScheduleAssignment weekly)
+        {
+            return;
+        }
+
+        string? editedText = row.Cells[WeeklyReadingTitleColIndex].Value?.ToString();
+        weekly.ApplyManualReadingTitle(editedText);
+
+        row.Cells[WeeklyReadingTitleColIndex].Value = weekly.ReadingTitle ?? string.Empty;
+        DataGridViewCell statusCell = row.Cells[WeeklyReadingStatusColIndex];
+        statusCell.Value = FormatReadingStatus(weekly.ReadingStatus);
+        ApplyReadingStatusCellStyle(statusCell, weekly.ReadingStatus);
+        _weeklyGrid.AutoResizeRow(e.RowIndex, DataGridViewAutoSizeRowMode.AllCells);
+    }
+
+    private static void EnableMultilineReadingEditor(
+        DataGridView grid,
+        int readingTitleColumnIndex,
+        DataGridViewEditingControlShowingEventArgs e)
+    {
+        if (grid.CurrentCell?.ColumnIndex == readingTitleColumnIndex && e.Control is TextBox textBox)
+        {
+            textBox.Multiline = true;
+            textBox.AcceptsReturn = true;
+            textBox.WordWrap = true;
+            textBox.ScrollBars = ScrollBars.Vertical;
+        }
+    }
+
+    private static string BuildReadingTooltip(LiturgicalReadingResolution res, MassType massType)
+    {
+        var lines = new List<string>();
+        if (!string.IsNullOrWhiteSpace(res.LiturgicalSeason))
+        {
+            string cycleInfo = massType == MassType.Mingguan
+                ? $"Tahun {res.Context.SundayCycle}" + (res.Context.IsSaturdayVigil ? " (Vigili)" : string.Empty)
+                : $"Tahun {res.Context.WeekdayCycle}";
+            lines.Add($"{res.LiturgicalSeason} ({cycleInfo})");
+        }
+
+        if (!string.IsNullOrWhiteSpace(res.ReadingTitle))
+        {
+            lines.Add(res.ReadingTitle);
+        }
+
+        return string.Join("\n", lines);
     }
 
     private static string FormatReadingStatus(ReadingTitleStatus status) => status switch
@@ -1195,10 +1268,12 @@ internal sealed class ScheduleGeneratorForm : Form
         grid.Columns[1].FillWeight = 9;
         grid.Columns[2].FillWeight = 11;
         grid.Columns[3].FillWeight = 8;
-        grid.Columns[4].FillWeight = 18;
-        grid.Columns[5].FillWeight = 31;
-        grid.Columns[6].FillWeight = 9;
+        grid.Columns[4].FillWeight = 17;
+        grid.Columns[5].FillWeight = 33;
+        grid.Columns[6].FillWeight = 8;
         grid.Columns[7].FillWeight = 8;
+
+        grid.Columns[DailyReadingTitleColIndex].DefaultCellStyle.WrapMode = DataGridViewTriState.True;
     }
 
     private static void ConfigureWeeklyGrid(DataGridView grid)
@@ -1209,15 +1284,24 @@ internal sealed class ScheduleGeneratorForm : Form
         grid.Columns.Add("Time", "Time");
         grid.Columns.Add("Lector1", "Lector 1");
         grid.Columns.Add("Lector2", "Lector 2");
-        grid.Columns.Add("ReadingTitle", "Sunday / Vigil Reading");
+        grid.Columns.Add("ReadingTitle", "Reading Title (Editable)");
+        grid.Columns.Add("ReadingStatus", "Reading");
 
-        grid.Columns[0].FillWeight = 7;
-        grid.Columns[1].FillWeight = 10;
-        grid.Columns[2].FillWeight = 12;
-        grid.Columns[3].FillWeight = 8;
-        grid.Columns[4].FillWeight = 17;
-        grid.Columns[5].FillWeight = 17;
-        grid.Columns[6].FillWeight = 29;
+        foreach (DataGridViewColumn col in grid.Columns)
+        {
+            col.ReadOnly = col.Index != WeeklyReadingTitleColIndex;
+        }
+
+        grid.Columns[0].FillWeight = 6;
+        grid.Columns[1].FillWeight = 9;
+        grid.Columns[2].FillWeight = 11;
+        grid.Columns[3].FillWeight = 7;
+        grid.Columns[4].FillWeight = 14;
+        grid.Columns[5].FillWeight = 14;
+        grid.Columns[6].FillWeight = 31;
+        grid.Columns[7].FillWeight = 8;
+
+        grid.Columns[WeeklyReadingTitleColIndex].DefaultCellStyle.WrapMode = DataGridViewTriState.True;
     }
 
     private static void ConfigureSummaryGrid(DataGridView grid)
