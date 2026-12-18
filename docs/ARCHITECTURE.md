@@ -14,7 +14,7 @@ LectorTools.UI  (net10.0-windows, WinForms)
 ```
 
 ### `src/LectorTools.Core` (`net10.0`)
-- **Responsibility**: Canonical domain models, header alias mapping (`HeaderMapper`), field value normalization (`SlotValueParser`), row-numbered validation (`LomRecordValidator`, `ScheduleInputValidator`), LOM point calculation & competition ranking (`LomCalculator`), Indonesian Catholic liturgical calendar resolution & reading lookup (`LiturgicalCalendarResolver`, `LiturgicalReadingService`), liturgical Mass slot generation (`MassSlotGenerator`), automated two-phase duty scheduling (`DutyScheduleGenerator` / `IScheduleGenerator`), and service contracts (`Interfaces/`).
+- **Responsibility**: Canonical domain models, header alias mapping (`HeaderMapper`), field value normalization (`SlotValueParser`), row-numbered validation (`LomRecordValidator`, `ScheduleInputValidator`), LOM point calculation & competition ranking (`LomCalculator`), Indonesian Catholic liturgical calendar resolution, reading lookup & Mass-type multiline formatting (`LiturgicalCalendarResolver`, `LiturgicalReadingService`, `LiturgicalReadingFormatter`), liturgical Mass slot generation (`MassSlotGenerator`), automated two-phase duty scheduling (`DutyScheduleGenerator` / `IScheduleGenerator`), and service contracts (`Interfaces/`).
 - **Strict Invariants**:
   - Zero third-party NuGet packages.
   - Zero references to `System.Windows.Forms`, `ClosedXML`, `LectorTools.Infrastructure`, or `LectorTools.UI`.

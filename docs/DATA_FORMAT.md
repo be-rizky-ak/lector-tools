@@ -230,12 +230,12 @@ Click **Download Excel Template** inside **Schedule Generator** to generate a wo
 5. **`_Lookup`** *(Hidden)*: Classic Excel-compatible helper sheet powering the `SpecificRequestLectors` dynamic dropdown (ignored during import).
 
 ### 7.2 Exported Schedule Workbook (`.xlsx`) — 4 Required Sheets
-1. **`schedule_harian`**: `day`, `date`, `time`, `lector`, `reading_title` (auto-populated with verified Indonesian liturgical reading titles or coordinator manual edits; left blank when unavailable).
-2. **`schedule_mingguan`**: `day`, `date`, `time`, `lector_1`, `lector_2` (guaranteed `lector_1 != lector_2`).
+1. **`schedule_harian`**: `day`, `date`, `time`, `lector`, `reading_title` (multiline wrapped cell auto-populated with verified Indonesian liturgical reading titles — `Bacaan I`, `Mazmur Tanggapan`, `Injil` — or coordinator manual edits; left blank when unavailable).
+2. **`schedule_mingguan`**: `day`, `date`, `time`, `lector_1`, `lector_2`, `reading_title` (guaranteed `lector_1 != lector_2`; multiline wrapped cell auto-populated with verified Sunday/Vigil liturgical reading titles — `Bacaan I`, `Bacaan II`, `Injil`, intentionally omitting `Mazmur Tanggapan` because it is handled by other singers — or coordinator manual edits; left blank when unavailable).
 3. **`checklist_harian`**: `day`, `date`, `time`, `lector`, `present`, `swap`, `substituted`, `empty`, `notes` (post-Mass recording columns left blank).
 4. **`checklist_mingguan`**: `day`, `date`, `time`, `lector`, `present`, `swap`, `substituted`, `empty`, `notes` (expands each Weekly Mass slot into **2 rows**: one for `lector_1` and one for `lector_2`).
 
-All dates are formatted as `yyyy-MM-dd`, times as `HH:mm`, and day names in Indonesian (`Senin`–`Minggu`). Both `checklist_harian` and `checklist_mingguan` can be imported directly into **Module A (LOM Calculator)** without renaming any column headers.
+All dates are formatted as `yyyy-MM-dd`, times as `HH:mm`, and day names in Indonesian (`Senin`–`Minggu`). Both `schedule_harian` and `schedule_mingguan` enable `WrapText = true` and deterministic multiline row heights on `reading_title`. Both `checklist_harian` and `checklist_mingguan` can be imported directly into **Module A (LOM Calculator)** without renaming any column headers.
 
 ---
 
@@ -256,9 +256,25 @@ Bundled alongside `LectorTools.exe` under `Data/Liturgical/`, the offline databa
 3. **`Data/Liturgical/weekday-readings.json`**:
    - Normalized Weekday entries keyed by `(liturgical_key, weekday_cycle)` where `weekday_cycle` is `"I"` or `"II"` (Ordinary Time Weeks 1–34) or `"ALL"` (Advent, Christmas, Lent, Holy Week, Easter weekdays).
 
-### 8.2 Reading Title Format
-Each record exposes a consistent `reading_title` formatted as:
-`"{celebration_title} ({bacaan_injil})"` (e.g., `Hari Minggu Adven I (Mat. 24:37-44)`, `Hari Raya Kemerdekaan Republik Indonesia (Mat. 22:15-21)`).
+### 8.2 Reading Title Format (`LiturgicalReadingFormatter`)
+Schedule `reading_title` values are formatted as readable multiline strings (`\n`) tailored to Mass type (including `celebration_title` and optional per-reading Indonesian titles when present in the dataset):
+- **Harian (Daily Mass)**:
+  ```text
+  [Celebration Title]
+  Bacaan I: [Scripture reference]
+  Mazmur Tanggapan: [Psalm reference]
+  Injil: [Gospel reference]
+  ```
+- **Mingguan (Weekly Mass — Saturday Vigil & Sunday)**:
+  ```text
+  [Celebration Title]
+  Bacaan I: [Scripture reference]
+  Bacaan II: [Scripture reference]
+  Injil: [Gospel reference]
+  ```
+  *(Intentionally omits `Mazmur Tanggapan` because the Responsorial Psalm in Weekly Mass is handled by other singers.)*
+
+If an individual reading component is unavailable on a partial entry, only that component is omitted without inventing data; if a date has no matching entry at all, `IsAvailable` is `false` and `reading_title` remains blank.
 
 ### 8.3 Sources, Attribution & Licensing
 - **Primary Source**: **Iman Katolik — Penanggalan Liturgi KWI** (`https://www.imankatolik.or.id/kalender.php`)
