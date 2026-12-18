@@ -2770,9 +2770,10 @@ public sealed class SchedulerTests
     }
 
     [Fact]
-    public void WeeklyMass_GenderPairing_EnforcesOneMaleAndOneFemalePerSlot_NeverSameGenderOrDuplicate()
+    public void WeeklyMass_GenderPairing_AcceptsMaleFemaleAndFemaleFemale_NeverMaleMaleOrDuplicate()
     {
-        // 8 Laki-laki + 8 Perempuan over 4 weeks (24 Weekly slots = 48 positions)
+        // Balanced pool: 8 Laki-laki + 8 Perempuan over 4 weeks (24 Weekly slots = 48 positions)
+        // Every lector gets 3 Weekly duties (24 male + 24 female across 24 slots -> 24 Laki-laki + Perempuan pairs)
         var lectors = new List<RawLectorInputRow>();
         for (int i = 1; i <= 8; i++)
         {
@@ -2804,20 +2805,99 @@ public sealed class SchedulerTests
             Assert.NotEqual(a.Lector1Name, a.Lector2Name);
             Assert.NotNull(a.Lector1Gender);
             Assert.NotNull(a.Lector2Gender);
-            Assert.NotEqual(a.Lector1Gender, a.Lector2Gender);
-            Assert.Equal(LectorGender.LakiLaki, a.Lector1Gender);
-            Assert.Equal(LectorGender.Perempuan, a.Lector2Gender);
+            // At least one Perempuan (never Laki-laki + Laki-laki)
+            Assert.False(a.Lector1Gender == LectorGender.LakiLaki && a.Lector2Gender == LectorGender.LakiLaki);
+            Assert.True(a.Lector1Gender == LectorGender.Perempuan || a.Lector2Gender == LectorGender.Perempuan);
             Assert.Equal(genderByName[a.Lector1Name!], a.Lector1Gender);
             Assert.Equal(genderByName[a.Lector2Name!], a.Lector2Gender);
             Assert.Null(a.UnfilledReason);
         });
 
-        // Fairness preserved across both genders
+        // Balanced 8+8 over 24 slots produces 24 Laki-laki + Perempuan pairs with 0 spread
+        Assert.Equal(24, result.WeeklyAssignments.Count(a => a.Lector1Gender != a.Lector2Gender));
         Assert.Equal(0, result.WorkloadMetrics.WeeklySpread);
     }
 
     [Fact]
-    public void WeeklyMass_GenderPairing_LeavesUnfillableSlotsCompletelyUnfilledWithConflictWarning_WhenOnlyOneGenderAvailable()
+    public void WeeklyMass_GenderPairing_AcceptsPerempuanPerempuan_WhenOnlyFemalesAvailable()
+    {
+        // All-female pool: 0 Laki-laki + 12 Perempuan in 1 week (6 Weekly slots = 12 positions)
+        // Must fill all 6 slots cleanly as Perempuan + Perempuan with 0 warnings and 0 spread
+        List<RawLectorInputRow> femalesOnly = Enumerable.Range(1, 12)
+            .Select(i => Lector(i + 1, $"Wanita{i:D2}", "Ya", "Tidak", gender: "Perempuan"))
+            .ToList();
+
+        ScheduleGenerationResult result = _generator.Generate(
+            new ScheduleInputBatch { HasGeneralAvailabilityColumns = true, LectorRows = femalesOnly },
+            ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 1));
+
+        Assert.True(result.IsValid, string.Join("; ", result.ValidationErrors.Select(e => e.FormattedMessage)));
+        Assert.Empty(result.Warnings);
+        Assert.Equal(12, result.FilledWeeklyPositions);
+        Assert.All(result.WeeklyAssignments, a =>
+        {
+            Assert.True(a.IsFullyFilled);
+            Assert.NotEqual(a.Lector1Name, a.Lector2Name);
+            Assert.Equal(LectorGender.Perempuan, a.Lector1Gender);
+            Assert.Equal(LectorGender.Perempuan, a.Lector2Gender);
+            Assert.Null(a.UnfilledReason);
+        });
+        Assert.Equal(0, result.WorkloadMetrics.WeeklySpread);
+    }
+
+    [Fact]
+    public void WeeklyMass_GenderPairing_MixedPoolTwoMalesTenFemales_FillsAllSixSlotsWithFairnessAndMaxOnePerWeek()
+    {
+        // Mixed pool: 2 Laki-laki + 10 Perempuan over 2 weeks (12 slots = 24 positions)
+        // Each weekend must fill all 6 slots cleanly: 2 (Laki-laki + Perempuan) + 4 (Perempuan + Perempuan),
+        // respecting max-1/week and convex fairness (every lector serves exactly once per weekend -> spread = 0).
+        var lectors = new List<RawLectorInputRow>();
+        for (int i = 1; i <= 2; i++)
+        {
+            lectors.Add(Lector(i + 1, $"Pria{i:D2}", "Ya", "Tidak", gender: "Laki-laki"));
+        }
+        for (int i = 1; i <= 10; i++)
+        {
+            lectors.Add(Lector(i + 3, $"Wanita{i:D2}", "Ya", "Tidak", gender: "Perempuan"));
+        }
+
+        ScheduleGenerationResult result = _generator.Generate(
+            new ScheduleInputBatch { HasGeneralAvailabilityColumns = true, LectorRows = lectors },
+            ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 2));
+
+        Assert.True(result.IsValid, string.Join("; ", result.ValidationErrors.Select(e => e.FormattedMessage)));
+        Assert.Empty(result.Warnings);
+        Assert.Equal(24, result.FilledWeeklyPositions);
+        Assert.Equal(0, result.WorkloadMetrics.WeeklySpread);
+
+        foreach (int week in new[] { 1, 2 })
+        {
+            List<WeeklyScheduleAssignment> weekSlots = result.WeeklyAssignments
+                .Where(a => a.Slot.Week == week)
+                .ToList();
+
+            Assert.Equal(6, weekSlots.Count);
+            Assert.All(weekSlots, a =>
+            {
+                Assert.True(a.IsFullyFilled);
+                Assert.NotEqual(a.Lector1Name, a.Lector2Name);
+                Assert.False(a.Lector1Gender == LectorGender.LakiLaki && a.Lector2Gender == LectorGender.LakiLaki);
+                Assert.Null(a.UnfilledReason);
+            });
+
+            int maleFemaleCount = weekSlots.Count(a => a.Lector1Gender != a.Lector2Gender);
+            int femaleFemaleCount = weekSlots.Count(a => a.Lector1Gender == LectorGender.Perempuan && a.Lector2Gender == LectorGender.Perempuan);
+            Assert.Equal(2, maleFemaleCount);
+            Assert.Equal(4, femaleFemaleCount);
+
+            // Strict max-1/week per lector
+            List<string> assignedNames = weekSlots.SelectMany(a => new[] { a.Lector1Name!, a.Lector2Name! }).ToList();
+            Assert.Equal(12, assignedNames.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        }
+    }
+
+    [Fact]
+    public void WeeklyMass_GenderPairing_StrictlyRejectsMaleMale_AndLeavesUnfillableSlotsCompletelyUnfilled()
     {
         // Case A: Only Laki-laki lectors exist (6 Laki-laki, 0 Perempuan) -> 0 Weekly slots filled, no partial 1-lector slots
         var malesOnly = Enumerable.Range(1, 6)
@@ -2837,6 +2917,7 @@ public sealed class SchedulerTests
             Assert.False(a.IsFullyFilled);
             Assert.NotNull(a.UnfilledReason);
             Assert.Contains("Perempuan", a.UnfilledReason!, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("Laki-laki + Laki-laki", a.UnfilledReason!, StringComparison.OrdinalIgnoreCase);
         });
         Assert.Contains(maleOnlyResult.Warnings, w =>
             w.Category == ScheduleWarningCategory.InsufficientSlots &&
@@ -2845,7 +2926,7 @@ public sealed class SchedulerTests
             w.Category == ScheduleWarningCategory.UnfilledSlot &&
             w.Message.Contains("pairing", StringComparison.OrdinalIgnoreCase));
 
-        // Case B: Scarcity — 6 Laki-laki + 2 Perempuan in 1 week -> exactly 2 complete pairs (4 positions), 4 completely unfilled slots
+        // Case B: Scarcity — 6 Laki-laki + 2 Perempuan in 1 week -> at most 2 complete pairs (4 positions), 4 completely unfilled slots
         var scarcePool = new List<RawLectorInputRow>();
         for (int i = 1; i <= 6; i++)
         {
@@ -2864,16 +2945,53 @@ public sealed class SchedulerTests
         Assert.Equal(4, scarceResult.WeeklyAssignments.Count(a => a.Lector1Name is null && a.Lector2Name is null));
         // NEVER a partial 1-lector assignment
         Assert.DoesNotContain(scarceResult.WeeklyAssignments, a => (a.Lector1Name is null) != (a.Lector2Name is null));
-        // Every filled slot is 1 Laki-laki + 1 Perempuan
+        // Every filled slot is Laki-laki + Perempuan (never Laki-laki + Laki-laki)
         Assert.All(scarceResult.WeeklyAssignments.Where(a => a.IsFullyFilled), a =>
         {
-            Assert.Equal(LectorGender.LakiLaki, a.Lector1Gender);
-            Assert.Equal(LectorGender.Perempuan, a.Lector2Gender);
+            Assert.False(a.Lector1Gender == LectorGender.LakiLaki && a.Lector2Gender == LectorGender.LakiLaki);
+            Assert.True(a.Lector1Gender == LectorGender.Perempuan || a.Lector2Gender == LectorGender.Perempuan);
         });
         // Unfilled slots carry clear conflict warning & UnfilledReason
         Assert.All(scarceResult.WeeklyAssignments.Where(a => !a.IsFullyFilled), a =>
             Assert.False(string.IsNullOrWhiteSpace(a.UnfilledReason)));
         Assert.Equal(4, scarceResult.Warnings.Count(w => w.Category == ScheduleWarningCategory.UnfilledSlot));
+    }
+
+    [Fact]
+    public void WeeklyMass_GenderPairing_NeverStrandsLectorsOnPartialSlots_WhenCompetingPreferencesExist()
+    {
+        // Only 2 Perempuan lectors exist for the weekend, each with a high-priority include on a DIFFERENT slot.
+        // Solver MUST pair them together on 1 slot (2 filled positions, 5 unfilled) rather than stranding each alone!
+        var batch = new ScheduleInputBatch
+        {
+            HasGeneralAvailabilityColumns = true,
+            LectorRows =
+            [
+                Lector(2, "WanitaA", "Ya", "Tidak", gender: "Perempuan"),
+                Lector(3, "WanitaB", "Ya", "Tidak", gender: "Perempuan")
+            ],
+            RequestRows =
+            [
+                Request(2, "WanitaA", "include", priority: "high", massType: "mingguan", dayOfWeek: "Sabtu", time: "16:30"),
+                Request(3, "WanitaB", "include", priority: "high", massType: "mingguan", dayOfWeek: "Minggu", time: "07:00")
+            ]
+        };
+
+        ScheduleGenerationResult result = _generator.Generate(
+            batch,
+            ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 1));
+
+        Assert.True(result.IsValid);
+        Assert.Equal(2, result.FilledWeeklyPositions);
+        Assert.Equal(1, result.WeeklyAssignments.Count(a => a.IsFullyFilled));
+        Assert.Equal(5, result.WeeklyAssignments.Count(a => a.Lector1Name is null && a.Lector2Name is null));
+        Assert.DoesNotContain(result.WeeklyAssignments, a => (a.Lector1Name is null) != (a.Lector2Name is null));
+
+        WeeklyScheduleAssignment filled = Assert.Single(result.WeeklyAssignments, a => a.IsFullyFilled);
+        Assert.Equal(LectorGender.Perempuan, filled.Lector1Gender);
+        Assert.Equal(LectorGender.Perempuan, filled.Lector2Gender);
+        Assert.Equal("WanitaA", filled.Lector1Name);
+        Assert.Equal("WanitaB", filled.Lector2Name);
     }
 
     [Fact]

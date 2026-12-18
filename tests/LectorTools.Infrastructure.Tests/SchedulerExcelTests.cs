@@ -1323,20 +1323,25 @@ public sealed class SchedulerExcelTests : IDisposable
             string instructionsText = string.Join("\n", instructionsWs.CellsUsed().Select(c => c.GetString()));
             Assert.Contains("Laki-laki", instructionsText, StringComparison.Ordinal);
             Assert.Contains("Perempuan", instructionsText, StringComparison.Ordinal);
-            Assert.Contains("1 Laki-laki + 1 Perempuan", instructionsText, StringComparison.Ordinal);
+            Assert.Contains("Perempuan + Perempuan", instructionsText, StringComparison.Ordinal);
+            Assert.Contains("Laki-laki + Laki-laki", instructionsText, StringComparison.Ordinal);
             Assert.DoesNotContain("Wilayah", instructionsText, StringComparison.OrdinalIgnoreCase);
 
-            // Populate 6 Laki-laki + 6 Perempuan (mixed-case gender strings to test trimming/normalization)
-            for (int i = 1; i <= 6; i++)
+            // Populate 2 Laki-laki + 10 Perempuan (mixed-case gender strings to test trimming/normalization,
+            // and verifying both Laki-laki + Perempuan and Perempuan + Perempuan fill all 6 slots cleanly)
+            for (int i = 1; i <= 2; i++)
             {
                 SetLectorRow(lectorsWs, i + 1, $"Pria{i:D2}", "Ya", "Tidak", gender: "  laki-laki ", hasSpecific: i == 1 ? "Ya" : "Tidak");
-                SetLectorRow(lectorsWs, i + 7, $"Wanita{i:D2}", "Ya", "Tidak", gender: " PEREMPUAN ", hasSpecific: i == 1 ? "Ya" : "Tidak");
+            }
+            for (int i = 1; i <= 10; i++)
+            {
+                SetLectorRow(lectorsWs, i + 3, $"Wanita{i:D2}", "Ya", "Tidak", gender: " PEREMPUAN ", hasSpecific: i == 1 ? "Ya" : "Tidak");
             }
 
             // Live ClosedXML formula evaluation confirms Specific Requests!A{r} and _Lookup work with Lectors!L{r}
             IXLWorksheet reqWs = wb.Worksheet(ExcelSchedulerTemplateGenerator.SpecificRequestsSheetName);
             Assert.Equal("Pria01", reqWs.Cell(2, 1).Value.GetText());
-            Assert.Equal("Wanita01", reqWs.Cell(8, 1).Value.GetText());
+            Assert.Equal("Wanita01", reqWs.Cell(4, 1).Value.GetText());
             Assert.Equal(string.Empty, reqWs.Cell(3, 1).Value.GetText());
 
             IXLWorksheet lookupWs = wb.Worksheet(ExcelSchedulerTemplateGenerator.LookupSheetName);
@@ -1350,10 +1355,10 @@ public sealed class SchedulerExcelTests : IDisposable
             reqWs.Cell(2, 4).Value = "Minggu";
             reqWs.Cell(2, 5).Value = "pagi";
 
-            reqWs.Cell(8, 2).Value = "include";
-            reqWs.Cell(8, 3).Value = "mingguan";
-            reqWs.Cell(8, 4).Value = "Minggu";
-            reqWs.Cell(8, 5).Value = "pagi";
+            reqWs.Cell(4, 2).Value = "include";
+            reqWs.Cell(4, 3).Value = "mingguan";
+            reqWs.Cell(4, 4).Value = "Minggu";
+            reqWs.Cell(4, 5).Value = "pagi";
 
             wb.Save();
         }
@@ -1372,9 +1377,11 @@ public sealed class SchedulerExcelTests : IDisposable
         Assert.All(result.WeeklyAssignments, a =>
         {
             Assert.True(a.IsFullyFilled);
-            Assert.Equal(LectorGender.LakiLaki, a.Lector1Gender);
-            Assert.Equal(LectorGender.Perempuan, a.Lector2Gender);
+            Assert.False(a.Lector1Gender == LectorGender.LakiLaki && a.Lector2Gender == LectorGender.LakiLaki);
+            Assert.True(a.Lector1Gender == LectorGender.Perempuan || a.Lector2Gender == LectorGender.Perempuan);
         });
+        Assert.Equal(2, result.WeeklyAssignments.Count(a => a.Lector1Gender != a.Lector2Gender));
+        Assert.Equal(4, result.WeeklyAssignments.Count(a => a.Lector1Gender == LectorGender.Perempuan && a.Lector2Gender == LectorGender.Perempuan));
 
         // 2. Workbook missing required 'gender' header must report MissingRequiredHeaders cleanly
         string missingGenderHeaderPath = Path.Combine(_tempDir, "Missing_Gender_Header.xlsx");
