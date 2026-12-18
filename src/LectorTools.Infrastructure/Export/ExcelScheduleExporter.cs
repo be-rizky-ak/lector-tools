@@ -69,6 +69,9 @@ public sealed class ExcelScheduleExporter : IScheduleExporter
         }, cancellationToken);
     }
 
+    private const double ReadingTitleMinWidth = 48.0;
+    private const double ReadingTitleMaxWidth = 65.0;
+
     private static void BuildScheduleHarianSheet(IXLWorksheet ws, ScheduleGenerationResult result)
     {
         string[] headers = ["day", "date", "time", "lector", "reading_title"];
@@ -88,16 +91,24 @@ public sealed class ExcelScheduleExporter : IScheduleExporter
                 lectorCell.Style.Fill.BackgroundColor = UnfilledCellFill;
             }
 
-            ws.Cell(rowIdx, 5).Value = item.ReadingTitle ?? string.Empty;
+            WriteReadingTitleCell(ws.Cell(rowIdx, 5), item.ReadingTitle);
+            ws.Range(rowIdx, 1, rowIdx, 5).Style.Alignment.Vertical = XLAlignmentVerticalValues.Top;
             rowIdx++;
         }
 
-        FinalizeWorksheetLayout(ws, headers.Length, Math.Max(1, rowIdx - 1), [12.0, 14.0, 10.0, 22.0, 32.0]);
+        FinalizeWorksheetLayout(
+            ws,
+            headers.Length,
+            Math.Max(1, rowIdx - 1),
+            [12.0, 14.0, 10.0, 22.0, ReadingTitleMinWidth],
+            maxWidth: ReadingTitleMaxWidth);
+
+        ApplyMultilineRowHeights(ws, 2, rowIdx - 1, 5, ws.Column(5).Width);
     }
 
     private static void BuildScheduleMingguanSheet(IXLWorksheet ws, ScheduleGenerationResult result)
     {
-        string[] headers = ["day", "date", "time", "lector_1", "lector_2"];
+        string[] headers = ["day", "date", "time", "lector_1", "lector_2", "reading_title"];
         WriteHeaderRow(ws, headers);
 
         int rowIdx = 2;
@@ -121,10 +132,19 @@ public sealed class ExcelScheduleExporter : IScheduleExporter
                 l2Cell.Style.Fill.BackgroundColor = UnfilledCellFill;
             }
 
+            WriteReadingTitleCell(ws.Cell(rowIdx, 6), item.ReadingTitle);
+            ws.Range(rowIdx, 1, rowIdx, 6).Style.Alignment.Vertical = XLAlignmentVerticalValues.Top;
             rowIdx++;
         }
 
-        FinalizeWorksheetLayout(ws, headers.Length, Math.Max(1, rowIdx - 1), [12.0, 14.0, 10.0, 22.0, 22.0]);
+        FinalizeWorksheetLayout(
+            ws,
+            headers.Length,
+            Math.Max(1, rowIdx - 1),
+            [12.0, 14.0, 10.0, 22.0, 22.0, ReadingTitleMinWidth],
+            maxWidth: ReadingTitleMaxWidth);
+
+        ApplyMultilineRowHeights(ws, 2, rowIdx - 1, 6, ws.Column(6).Width);
     }
 
     private static void BuildChecklistHarianSheet(IXLWorksheet ws, ScheduleGenerationResult result)
@@ -228,11 +248,56 @@ public sealed class ExcelScheduleExporter : IScheduleExporter
         cell.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
     }
 
+    private static void WriteReadingTitleCell(IXLCell cell, string? readingTitle)
+    {
+        string normalized = string.IsNullOrWhiteSpace(readingTitle)
+            ? string.Empty
+            : readingTitle.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+
+        cell.Value = normalized;
+        cell.Style.Alignment.WrapText = true;
+        cell.Style.Alignment.Vertical = XLAlignmentVerticalValues.Top;
+    }
+
+    private static void ApplyMultilineRowHeights(
+        IXLWorksheet ws,
+        int firstDataRow,
+        int lastDataRow,
+        int readingTitleColumn,
+        double columnWidth)
+    {
+        for (int r = firstDataRow; r <= lastDataRow; r++)
+        {
+            string text = ws.Cell(r, readingTitleColumn).GetString();
+            ws.Row(r).Height = CalculateMultilineRowHeight(text, columnWidth);
+        }
+    }
+
+    internal static double CalculateMultilineRowHeight(string? text, double columnWidth)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return 20.0;
+        }
+
+        int effectiveCharsPerLine = Math.Max(20, (int)Math.Floor(columnWidth - 4.0));
+        string normalized = text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+        int totalVisualLines = 0;
+
+        foreach (string line in normalized.Split('\n'))
+        {
+            totalVisualLines += Math.Max(1, (int)Math.Ceiling(line.Length / (double)effectiveCharsPerLine));
+        }
+
+        return Math.Max(20.0, totalVisualLines * 15.0 + 8.0);
+    }
+
     private static void FinalizeWorksheetLayout(
         IXLWorksheet ws,
         int columnCount,
         int lastRow,
-        double[] minWidths)
+        double[] minWidths,
+        double maxWidth = 55.0)
     {
         ws.SheetView.FreezeRows(1);
         ws.Range(1, 1, lastRow, columnCount).SetAutoFilter();
@@ -243,8 +308,8 @@ public sealed class ExcelScheduleExporter : IScheduleExporter
             IXLColumn xlColumn = ws.Column(col);
             try
             {
-                xlColumn.AdjustToContents(1, lastRow, minWidth, 55.0);
-                xlColumn.Width = Math.Clamp(xlColumn.Width + 2.0, minWidth, 55.0);
+                xlColumn.AdjustToContents(1, lastRow, minWidth, maxWidth);
+                xlColumn.Width = Math.Clamp(xlColumn.Width + 2.0, minWidth, maxWidth);
             }
             catch
             {
@@ -252,14 +317,16 @@ public sealed class ExcelScheduleExporter : IScheduleExporter
                 for (int r = 1; r <= lastRow; r++)
                 {
                     string text = ws.Cell(r, col).GetFormattedString();
-                    int firstLineLen = text.Split('\n')[0].Length;
-                    if (firstLineLen > maxChars)
+                    foreach (string line in text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
                     {
-                        maxChars = firstLineLen;
+                        if (line.Length > maxChars)
+                        {
+                            maxChars = line.Length;
+                        }
                     }
                 }
 
-                xlColumn.Width = Math.Clamp(maxChars * 1.15 + 4.0, minWidth, 55.0);
+                xlColumn.Width = Math.Clamp(maxChars * 1.15 + 4.0, minWidth, maxWidth);
             }
         }
     }

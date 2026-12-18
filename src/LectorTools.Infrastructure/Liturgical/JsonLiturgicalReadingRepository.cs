@@ -95,7 +95,7 @@ public sealed class JsonLiturgicalReadingRepository : ILiturgicalReadingReposito
                     {
                         if (string.IsNullOrWhiteSpace(item.Date) ||
                             !DateOnly.TryParseExact(item.Date.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly parsedDate) ||
-                            string.IsNullOrWhiteSpace(item.ReadingTitle))
+                            !HasAnyReadingContent(item.BacaanPertama, item.MazmurTanggapan, item.BacaanKedua, item.BacaanInjil, item.ReadingTitle))
                         {
                             continue;
                         }
@@ -109,10 +109,14 @@ public sealed class JsonLiturgicalReadingRepository : ILiturgicalReadingReposito
                             LiturgicalSeason = item.LiturgicalSeason?.Trim() ?? string.Empty,
                             CelebrationTitle = item.CelebrationTitle?.Trim() ?? string.Empty,
                             BacaanPertama = item.BacaanPertama?.Trim() ?? string.Empty,
+                            BacaanPertamaTitle = NormalizeOptional(item.BacaanPertamaTitle),
                             MazmurTanggapan = item.MazmurTanggapan?.Trim() ?? string.Empty,
-                            BacaanKedua = string.IsNullOrWhiteSpace(item.BacaanKedua) ? null : item.BacaanKedua.Trim(),
+                            MazmurTanggapanTitle = NormalizeOptional(item.MazmurTanggapanTitle),
+                            BacaanKedua = NormalizeOptional(item.BacaanKedua),
+                            BacaanKeduaTitle = NormalizeOptional(item.BacaanKeduaTitle),
                             BacaanInjil = item.BacaanInjil?.Trim() ?? string.Empty,
-                            ReadingTitle = item.ReadingTitle.Trim(),
+                            BacaanInjilTitle = NormalizeOptional(item.BacaanInjilTitle),
+                            ReadingTitle = item.ReadingTitle?.Trim() ?? string.Empty,
                             Source = item.Source?.Trim() ?? string.Empty
                         };
                     }
@@ -127,7 +131,8 @@ public sealed class JsonLiturgicalReadingRepository : ILiturgicalReadingReposito
             {
                 foreach (ReadingEntryDto item in sundayDto.Entries)
                 {
-                    if (string.IsNullOrWhiteSpace(item.LiturgicalKey) || string.IsNullOrWhiteSpace(item.ReadingTitle))
+                    if (string.IsNullOrWhiteSpace(item.LiturgicalKey) ||
+                        !HasAnyReadingContent(item.BacaanPertama, item.MazmurTanggapan, item.BacaanKedua, item.BacaanInjil, item.ReadingTitle))
                     {
                         continue;
                     }
@@ -146,7 +151,8 @@ public sealed class JsonLiturgicalReadingRepository : ILiturgicalReadingReposito
             {
                 foreach (ReadingEntryDto item in weekdayDto.Entries)
                 {
-                    if (string.IsNullOrWhiteSpace(item.LiturgicalKey) || string.IsNullOrWhiteSpace(item.ReadingTitle))
+                    if (string.IsNullOrWhiteSpace(item.LiturgicalKey) ||
+                        !HasAnyReadingContent(item.BacaanPertama, item.MazmurTanggapan, item.BacaanKedua, item.BacaanInjil, item.ReadingTitle))
                     {
                         continue;
                     }
@@ -169,6 +175,21 @@ public sealed class JsonLiturgicalReadingRepository : ILiturgicalReadingReposito
         };
     }
 
+    private static bool HasAnyReadingContent(
+        string? bacaanPertama,
+        string? mazmurTanggapan,
+        string? bacaanKedua,
+        string? bacaanInjil,
+        string? readingTitle) =>
+        !string.IsNullOrWhiteSpace(bacaanPertama) ||
+        !string.IsNullOrWhiteSpace(mazmurTanggapan) ||
+        !string.IsNullOrWhiteSpace(bacaanKedua) ||
+        !string.IsNullOrWhiteSpace(bacaanInjil) ||
+        !string.IsNullOrWhiteSpace(readingTitle);
+
+    private static string? NormalizeOptional(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
     private static T? DeserializeFile<T>(string filePath)
     {
         using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
@@ -178,14 +199,18 @@ public sealed class JsonLiturgicalReadingRepository : ILiturgicalReadingReposito
     private static LiturgicalReadingEntry MapReadingEntry(ReadingEntryDto item, string key) => new()
     {
         LiturgicalKey = key,
-        LiturgicalYear = string.IsNullOrWhiteSpace(item.LiturgicalYear) ? null : item.LiturgicalYear.Trim(),
-        WeekdayCycle = string.IsNullOrWhiteSpace(item.WeekdayCycle) ? null : item.WeekdayCycle.Trim(),
+        LiturgicalYear = NormalizeOptional(item.LiturgicalYear),
+        WeekdayCycle = NormalizeOptional(item.WeekdayCycle),
         LiturgicalSeason = item.LiturgicalSeason?.Trim() ?? string.Empty,
         CelebrationTitle = item.CelebrationTitle?.Trim() ?? string.Empty,
         BacaanPertama = item.BacaanPertama?.Trim() ?? string.Empty,
+        BacaanPertamaTitle = NormalizeOptional(item.BacaanPertamaTitle),
         MazmurTanggapan = item.MazmurTanggapan?.Trim() ?? string.Empty,
-        BacaanKedua = string.IsNullOrWhiteSpace(item.BacaanKedua) ? null : item.BacaanKedua.Trim(),
+        MazmurTanggapanTitle = NormalizeOptional(item.MazmurTanggapanTitle),
+        BacaanKedua = NormalizeOptional(item.BacaanKedua),
+        BacaanKeduaTitle = NormalizeOptional(item.BacaanKeduaTitle),
         BacaanInjil = item.BacaanInjil?.Trim() ?? string.Empty,
+        BacaanInjilTitle = NormalizeOptional(item.BacaanInjilTitle),
         ReadingTitle = item.ReadingTitle?.Trim() ?? string.Empty,
         Source = item.Source?.Trim() ?? string.Empty
     };
@@ -255,14 +280,26 @@ public sealed class JsonLiturgicalReadingRepository : ILiturgicalReadingReposito
         [JsonPropertyName("bacaan_pertama")]
         public string? BacaanPertama { get; set; }
 
+        [JsonPropertyName("bacaan_pertama_title")]
+        public string? BacaanPertamaTitle { get; set; }
+
         [JsonPropertyName("mazmur_tanggapan")]
         public string? MazmurTanggapan { get; set; }
+
+        [JsonPropertyName("mazmur_tanggapan_title")]
+        public string? MazmurTanggapanTitle { get; set; }
 
         [JsonPropertyName("bacaan_kedua")]
         public string? BacaanKedua { get; set; }
 
+        [JsonPropertyName("bacaan_kedua_title")]
+        public string? BacaanKeduaTitle { get; set; }
+
         [JsonPropertyName("bacaan_injil")]
         public string? BacaanInjil { get; set; }
+
+        [JsonPropertyName("bacaan_injil_title")]
+        public string? BacaanInjilTitle { get; set; }
 
         [JsonPropertyName("reading_title")]
         public string? ReadingTitle { get; set; }
@@ -297,14 +334,26 @@ public sealed class JsonLiturgicalReadingRepository : ILiturgicalReadingReposito
         [JsonPropertyName("bacaan_pertama")]
         public string? BacaanPertama { get; set; }
 
+        [JsonPropertyName("bacaan_pertama_title")]
+        public string? BacaanPertamaTitle { get; set; }
+
         [JsonPropertyName("mazmur_tanggapan")]
         public string? MazmurTanggapan { get; set; }
+
+        [JsonPropertyName("mazmur_tanggapan_title")]
+        public string? MazmurTanggapanTitle { get; set; }
 
         [JsonPropertyName("bacaan_kedua")]
         public string? BacaanKedua { get; set; }
 
+        [JsonPropertyName("bacaan_kedua_title")]
+        public string? BacaanKeduaTitle { get; set; }
+
         [JsonPropertyName("bacaan_injil")]
         public string? BacaanInjil { get; set; }
+
+        [JsonPropertyName("bacaan_injil_title")]
+        public string? BacaanInjilTitle { get; set; }
 
         [JsonPropertyName("reading_title")]
         public string? ReadingTitle { get; set; }
