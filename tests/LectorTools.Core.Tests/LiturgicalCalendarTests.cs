@@ -187,23 +187,217 @@ public sealed class LiturgicalCalendarTests
             Source = "Iman Katolik (http://www.imankatolik.or.id/) — KWI Penanggalan Liturgi"
         };
 
+        LiturgicalReadingResolution resolution = LiturgicalReadingResolution.Available(ctx, entry);
         var assignment = new DailyScheduleAssignment
         {
             Slot = slot,
             LectorId = 1,
             LectorName = "Andi",
-            ReadingTitle = entry.ReadingTitle,
+            ReadingTitle = resolution.ReadingTitle,
             ReadingStatus = ReadingTitleStatus.Auto,
-            LiturgicalReading = LiturgicalReadingResolution.Available(ctx, entry)
+            LiturgicalReading = resolution
         };
 
         assignment.ApplyManualReadingTitle("  Misa Syukur HUT RI Paroki  ");
         Assert.Equal("Misa Syukur HUT RI Paroki", assignment.ReadingTitle);
         Assert.Equal(ReadingTitleStatus.Edited, assignment.ReadingStatus);
 
-        // Reverting back to the exact auto title restores Auto status
-        assignment.ApplyManualReadingTitle(entry.ReadingTitle);
+        // Reverting back to the exact auto title (even with Windows CRLF line endings) restores Auto status
+        assignment.ApplyManualReadingTitle(resolution.ReadingTitle!.Replace("\n", "\r\n", StringComparison.Ordinal));
         Assert.Equal(ReadingTitleStatus.Auto, assignment.ReadingStatus);
+        Assert.Equal(resolution.ReadingTitle, assignment.ReadingTitle);
+    }
+
+    [Fact]
+    public void DailyMassReadingTitle_IncludesBacaanI_MazmurTanggapan_And_Injil_WithOptionalTitles()
+    {
+        LiturgicalDateContext ctx = LiturgicalCalendarResolver.ResolveContext(new DateOnly(2025, 12, 1), MassType.Harian);
+        var entry = new LiturgicalReadingEntry
+        {
+            LiturgicalKey = "advent-1-mon",
+            WeekdayCycle = "ALL",
+            LiturgicalSeason = "Masa Adven",
+            CelebrationTitle = "Hari Biasa Pekan I Adven",
+            BacaanPertama = "Yes. 2:1-5",
+            BacaanPertamaTitle = "Sion sebagai Pusat Damai",
+            MazmurTanggapan = "Mzm. 122:1-2,8-9",
+            MazmurTanggapanTitle = "Mari kita pergi ke rumah Tuhan",
+            BacaanKedua = "Rm. 13:11-14a",
+            BacaanInjil = "Mat. 8:5-11",
+            BacaanInjilTitle = "Iman Perwira di Kapernaum",
+            ReadingTitle = "Hari Biasa Pekan I Adven (Mat. 8:5-11)",
+            Source = "Test"
+        };
+
+        string? formatted = LiturgicalReadingFormatter.FormatReadingTitle(entry, MassType.Harian);
+        Assert.NotNull(formatted);
+        Assert.Equal(
+            "Hari Biasa Pekan I Adven\n" +
+            "Bacaan I: Yes. 2:1-5 — Sion sebagai Pusat Damai\n" +
+            "Mazmur Tanggapan: Mzm. 122:1-2,8-9 — Mari kita pergi ke rumah Tuhan\n" +
+            "Injil: Mat. 8:5-11 — Iman Perwira di Kapernaum",
+            formatted);
+        Assert.DoesNotContain("Bacaan II", formatted, StringComparison.Ordinal);
+
+        LiturgicalReadingResolution res = LiturgicalReadingResolution.Available(ctx, entry);
+        Assert.Equal(formatted, res.ReadingTitle);
+    }
+
+    [Fact]
+    public void WeeklyMassReadingTitle_IncludesBacaanI_BacaanII_Injil_AndExcludesMazmurTanggapan()
+    {
+        LiturgicalDateContext ctx = LiturgicalCalendarResolver.ResolveContext(new DateOnly(2025, 11, 29), MassType.Mingguan);
+        var entry = new LiturgicalReadingEntry
+        {
+            LiturgicalKey = "advent-1-sun",
+            LiturgicalYear = "A",
+            LiturgicalSeason = "Masa Adven",
+            CelebrationTitle = "Hari Minggu Adven I",
+            BacaanPertama = "Yes. 2:1-5",
+            MazmurTanggapan = "Mzm. 122:1-2,4-5,6-7,8-9",
+            BacaanKedua = "Rm. 13:11-14a",
+            BacaanInjil = "Mat. 24:37-44",
+            ReadingTitle = "Hari Minggu Adven I (Mat. 24:37-44)",
+            Source = "Test"
+        };
+
+        LiturgicalReadingResolution res = LiturgicalReadingResolution.Available(ctx, entry);
+        Assert.True(res.IsAvailable);
+        Assert.Equal(
+            "Hari Minggu Adven I\n" +
+            "Bacaan I: Yes. 2:1-5\n" +
+            "Bacaan II: Rm. 13:11-14a\n" +
+            "Injil: Mat. 24:37-44",
+            res.ReadingTitle);
+        Assert.DoesNotContain("Mazmur", res.ReadingTitle, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Mzm.", res.ReadingTitle, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void PartialOrEmptyReadingEntry_HandlesMissingComponentsGracefullyWithoutInventingData()
+    {
+        // Weekly entry missing BacaanKedua -> omits Bacaan II cleanly without inventing data or including Mazmur
+        var missingSecond = new LiturgicalReadingEntry
+        {
+            LiturgicalKey = "ordinary-21-sun",
+            LiturgicalYear = "C",
+            LiturgicalSeason = "Masa Biasa",
+            CelebrationTitle = "Hari Minggu Biasa XXI",
+            BacaanPertama = "Yes. 66:18-21",
+            MazmurTanggapan = "Mzm. 117:1,2",
+            BacaanKedua = null,
+            BacaanInjil = "Luk. 13:22-30",
+            ReadingTitle = "Hari Minggu Biasa XXI (Luk. 13:22-30)",
+            Source = "Test"
+        };
+
+        string? weeklyPartial = LiturgicalReadingFormatter.FormatReadingTitle(missingSecond, MassType.Mingguan);
+        Assert.Equal(
+            "Hari Minggu Biasa XXI\n" +
+            "Bacaan I: Yes. 66:18-21\n" +
+            "Injil: Luk. 13:22-30",
+            weeklyPartial);
+        Assert.DoesNotContain("Bacaan II", weeklyPartial, StringComparison.Ordinal);
+        Assert.DoesNotContain("Mazmur", weeklyPartial, StringComparison.OrdinalIgnoreCase);
+
+        // Daily entry missing MazmurTanggapan -> omits Mazmur cleanly
+        var missingPsalm = new LiturgicalReadingEntry
+        {
+            LiturgicalKey = "ordinary-1-mon",
+            WeekdayCycle = "I",
+            LiturgicalSeason = "Masa Biasa",
+            CelebrationTitle = "Hari Biasa",
+            BacaanPertama = "Ibr. 1:1-6",
+            MazmurTanggapan = "",
+            BacaanInjil = "Mrk. 1:14-20",
+            ReadingTitle = "Hari Biasa (Mrk. 1:14-20)",
+            Source = "Test"
+        };
+
+        string? dailyPartial = LiturgicalReadingFormatter.FormatReadingTitle(missingPsalm, MassType.Harian);
+        Assert.Equal(
+            "Hari Biasa\n" +
+            "Bacaan I: Ibr. 1:1-6\n" +
+            "Injil: Mrk. 1:14-20",
+            dailyPartial);
+        Assert.DoesNotContain("Mazmur", dailyPartial, StringComparison.OrdinalIgnoreCase);
+
+        // Entry with no reading components at all -> LiturgicalReadingService returns Unavailable
+        var emptyEntry = new LiturgicalReadingEntry
+        {
+            LiturgicalKey = "ordinary-1-mon",
+            WeekdayCycle = "I",
+            LiturgicalSeason = "Masa Biasa",
+            CelebrationTitle = "Hari Biasa",
+            BacaanPertama = "",
+            MazmurTanggapan = "",
+            BacaanKedua = null,
+            BacaanInjil = "",
+            ReadingTitle = "",
+            Source = "Test"
+        };
+        var db = new LiturgicalDatabase
+        {
+            WeekdayReadings = new Dictionary<(string Key, string Cycle), LiturgicalReadingEntry>
+            {
+                [("ordinary-1-mon", "I")] = emptyEntry
+            }
+        };
+        var service = new LiturgicalReadingService(new InMemoryLiturgicalRepository(db));
+        LiturgicalReadingResolution res = service.ResolveReading(new DateOnly(2025, 1, 13), MassType.Harian);
+        Assert.False(res.IsAvailable);
+        Assert.Null(res.ReadingTitle);
+    }
+
+    [Fact]
+    public void WeeklyScheduleAssignment_ManualReadingTitleEdit_UpdatesStatusAndNormalizesLineEndings()
+    {
+        var slot = new MassSlot
+        {
+            SlotId = 10,
+            Date = new DateOnly(2025, 11, 29),
+            DayOfWeek = DayOfWeek.Saturday,
+            DayNameIndonesian = "Sabtu",
+            Time = "16:30",
+            MassType = MassType.Mingguan,
+            Week = 1,
+            RequiredLectors = 2
+        };
+
+        LiturgicalDateContext ctx = LiturgicalCalendarResolver.ResolveContext(slot.Date, MassType.Mingguan);
+        var entry = new LiturgicalReadingEntry
+        {
+            LiturgicalKey = "advent-1-sun",
+            LiturgicalYear = "A",
+            LiturgicalSeason = "Masa Adven",
+            CelebrationTitle = "Hari Minggu Adven I",
+            BacaanPertama = "Yes. 2:1-5",
+            MazmurTanggapan = "Mzm. 122:1-2,4-5,6-7,8-9",
+            BacaanKedua = "Rm. 13:11-14a",
+            BacaanInjil = "Mat. 24:37-44",
+            ReadingTitle = "Hari Minggu Adven I (Mat. 24:37-44)",
+            Source = "Test"
+        };
+
+        LiturgicalReadingResolution resolution = LiturgicalReadingResolution.Available(ctx, entry);
+        var weekly = new WeeklyScheduleAssignment
+        {
+            Slot = slot,
+            Lector1Id = 1,
+            Lector1Name = "Andi",
+            Lector2Id = 2,
+            Lector2Name = "Budi",
+            ReadingTitle = resolution.ReadingTitle,
+            ReadingStatus = ReadingTitleStatus.Auto,
+            LiturgicalReading = resolution
+        };
+
+        weekly.ApplyManualReadingTitle("Bacaan I: Yes. 2:1-5\r\nBacaan II: Rm. 13:11-14a\r\nInjil: Mat. 24:37-44");
+        Assert.Equal("Bacaan I: Yes. 2:1-5\nBacaan II: Rm. 13:11-14a\nInjil: Mat. 24:37-44", weekly.ReadingTitle);
+        Assert.Equal(ReadingTitleStatus.Edited, weekly.ReadingStatus);
+
+        weekly.ApplyManualReadingTitle(resolution.ReadingTitle);
+        Assert.Equal(ReadingTitleStatus.Auto, weekly.ReadingStatus);
     }
 
     private sealed class InMemoryLiturgicalRepository(LiturgicalDatabase db) : ILiturgicalReadingRepository

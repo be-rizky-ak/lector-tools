@@ -223,8 +223,8 @@ public sealed class SchedulerExcelTests : IDisposable
 
             IXLWorksheet schedMingguan = wb.Worksheet("schedule_mingguan");
             Assert.Equal(
-                ["day", "date", "time", "lector_1", "lector_2"],
-                Enumerable.Range(1, 5).Select(c => schedMingguan.Cell(1, c).GetString()).ToArray());
+                ["day", "date", "time", "lector_1", "lector_2", "reading_title"],
+                Enumerable.Range(1, 6).Select(c => schedMingguan.Cell(1, c).GetString()).ToArray());
             Assert.Equal(7, schedMingguan.RangeUsed()!.LastRow().RowNumber());
 
             IXLWorksheet checkHarian = wb.Worksheet("checklist_harian");
