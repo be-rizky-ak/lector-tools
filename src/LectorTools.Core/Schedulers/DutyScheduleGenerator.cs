@@ -21,11 +21,13 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
 {
     // Optimization cost hierarchy (strictly ordered to prevent priority inversions and long overflow):
     // Priority 4 (Minimum Quotas) > Priority 5 (Include Preferences) > Priority 6 (Convex Fairness)
-    // > Cross-type same-day > Priority 7 (Controlled randomized tie-break strictly in [0, MaxTieBreakWeight - 1])
+    // > Cross-type same-day (50,000) > Cross-type consecutive-day (20,000 per adjacent day)
+    // > Priority 7 (Controlled randomized tie-break strictly in [0, MaxTieBreakWeight - 1])
     private const long QuotaBonus = 1_000_000_000_000L;
     private const long IncludeScoreWeight = 100_000_000L;
     private const long FairnessStepWeight = 1_000_000L;
     private const long SameDayCrossTypePenalty = 50_000L;
+    private const long ConsecutiveDayCrossTypePenalty = 20_000L;
     private const long Phase1DailyDaySpreadPenalty = 2_000L;
     private const int MaxTieBreakWeight = 500;
 
@@ -66,6 +68,141 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Counts how many dates in <paramref name="assignedDates"/> are immediately adjacent
+    /// (<paramref name="targetDate"/> - 1 day or <paramref name="targetDate"/> + 1 day).
+    /// Same-day matches (<paramref name="targetDate"/>) are intentionally excluded.
+    /// </summary>
+    internal static int CountAdjacentDates(IReadOnlySet<DateOnly> assignedDates, DateOnly targetDate)
+    {
+        int count = 0;
+        if (assignedDates.Contains(targetDate.AddDays(-1)))
+        {
+            count++;
+        }
+
+        if (assignedDates.Contains(targetDate.AddDays(1)))
+        {
+            count++;
+        }
+
+        return count;
+    }
+
+    /// <summary>
+    /// Computes the combined soft cross-type penalty for assigning a lector on <paramref name="targetDate"/>
+    /// given their existing assignments of the other Mass type: same-day penalty (50,000) plus
+    /// consecutive-day penalty (20,000 per adjacent calendar day d-1 / d+1).
+    /// </summary>
+    internal static long ComputeCrossTypeDatePenalty(IReadOnlySet<DateOnly> otherTypeDates, DateOnly targetDate)
+    {
+        long penalty = otherTypeDates.Contains(targetDate) ? SameDayCrossTypePenalty : 0L;
+        int adjacentCount = CountAdjacentDates(otherTypeDates, targetDate);
+        return penalty + (adjacentCount * ConsecutiveDayCrossTypePenalty);
+    }
+
+    /// <summary>
+    /// Detects all distinct unordered consecutive-day duty pairs (|dateB.DayNumber - dateA.DayNumber| == 1)
+    /// for each lector across both Daily ('Harian') and Weekly ('Mingguan') assignments.
+    /// Same-day assignments (dateA == dateB) are intentionally excluded, and each pair is reported once
+    /// in chronological order (FirstDate &lt; SecondDate).
+    /// </summary>
+    public static IReadOnlyList<ConsecutiveDayAssignmentNotice> DetectConsecutiveDayAssignments(
+        IReadOnlyList<DailyScheduleAssignment> dailyAssignments,
+        IReadOnlyList<WeeklyScheduleAssignment> weeklyAssignments,
+        Func<int, MassSlot, MassSlot, string>? reasonResolver = null)
+    {
+        ArgumentNullException.ThrowIfNull(dailyAssignments);
+        ArgumentNullException.ThrowIfNull(weeklyAssignments);
+
+        var slotsByLector = new Dictionary<int, (string LectorName, List<MassSlot> Slots)>();
+
+        void AddAssignment(int? lectorId, string? lectorName, MassSlot slot)
+        {
+            if (!lectorId.HasValue || string.IsNullOrWhiteSpace(lectorName))
+            {
+                return;
+            }
+
+            if (!slotsByLector.TryGetValue(lectorId.Value, out (string LectorName, List<MassSlot> Slots) entry))
+            {
+                entry = (lectorName, []);
+                slotsByLector[lectorId.Value] = entry;
+            }
+
+            entry.Slots.Add(slot);
+        }
+
+        foreach (DailyScheduleAssignment daily in dailyAssignments)
+        {
+            AddAssignment(daily.LectorId, daily.LectorName, daily.Slot);
+        }
+
+        foreach (WeeklyScheduleAssignment weekly in weeklyAssignments)
+        {
+            AddAssignment(weekly.Lector1Id, weekly.Lector1Name, weekly.Slot);
+            AddAssignment(weekly.Lector2Id, weekly.Lector2Name, weekly.Slot);
+        }
+
+        var notices = new List<ConsecutiveDayAssignmentNotice>();
+
+        foreach (KeyValuePair<int, (string LectorName, List<MassSlot> Slots)> kv in slotsByLector.OrderBy(k => k.Key))
+        {
+            int lectorId = kv.Key;
+            string lectorName = kv.Value.LectorName;
+            List<MassSlot> sortedSlots = kv.Value.Slots
+                .GroupBy(s => s.SlotId)
+                .Select(g => g.First())
+                .OrderBy(s => s.Date)
+                .ThenBy(s => s.MassType)
+                .ThenBy(s => s.Time, StringComparer.Ordinal)
+                .ThenBy(s => s.SlotId)
+                .ToList();
+
+            for (int i = 0; i < sortedSlots.Count; i++)
+            {
+                MassSlot first = sortedSlots[i];
+                for (int j = i + 1; j < sortedSlots.Count; j++)
+                {
+                    MassSlot second = sortedSlots[j];
+                    int dayDiff = second.Date.DayNumber - first.Date.DayNumber;
+                    if (dayDiff == 0)
+                    {
+                        // Same-day duties are NOT consecutive-day assignments.
+                        continue;
+                    }
+
+                    if (dayDiff > 1)
+                    {
+                        break;
+                    }
+
+                    string reason = reasonResolver?.Invoke(lectorId, first, second)
+                        ?? "scheduling constraints or higher-priority scheduling objectives required this assignment";
+
+                    notices.Add(new ConsecutiveDayAssignmentNotice
+                    {
+                        LectorId = lectorId,
+                        LectorName = lectorName,
+                        FirstSlot = first,
+                        FirstDate = first.Date,
+                        FirstMassType = first.MassType,
+                        FirstDayNameIndonesian = first.DayNameIndonesian,
+                        FirstTime = first.Time,
+                        SecondSlot = second,
+                        SecondDate = second.Date,
+                        SecondMassType = second.MassType,
+                        SecondDayNameIndonesian = second.DayNameIndonesian,
+                        SecondTime = second.Time,
+                        Reason = reason
+                    });
+                }
+            }
+        }
+
+        return notices;
     }
 
     public ScheduleGenerationResult Generate(
@@ -580,6 +717,7 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
             rng);
 
         var assignedWeeklyLectorsByWeekend = new Dictionary<DateOnly, HashSet<int>>();
+        var weeklyDatesByLector = lectors.ToDictionary(l => l.LectorId, _ => new HashSet<DateOnly>());
         Dictionary<int, MassSlot> weeklySlotById = weeklySlots.ToDictionary(s => s.SlotId);
 
         foreach ((int lector1Id, int lector2Id, int slotId) in weeklyMatches)
@@ -588,6 +726,10 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
             weeklyAssignedLectorsBySlot[slotId].Add(lector2Id);
             weeklyCountByLector[lector1Id]++;
             weeklyCountByLector[lector2Id]++;
+
+            DateOnly slotDate = weeklySlotById[slotId].Date;
+            weeklyDatesByLector[lector1Id].Add(slotDate);
+            weeklyDatesByLector[lector2Id].Add(slotDate);
 
             DateOnly weekendKey = GetWeeklyMassWeekendKey(weeklySlotById[slotId]);
             if (!assignedWeeklyLectorsByWeekend.TryGetValue(weekendKey, out HashSet<int>? weekendSet))
@@ -599,6 +741,21 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
             weekendSet.Add(lector1Id);
             weekendSet.Add(lector2Id);
         }
+
+        // Cross-type soft consecutive-day (and same-day) conflict reduction pass on Daily assignments
+        // once Weekly assignments are finalized. Strictly reduces cross-type penalties while preserving
+        // all hard constraints, quotas, include preference scores, and Daily workload fairness.
+        ReduceCrossTypeConsecutiveDayConflicts(
+            ShuffleCopy(dailySlots, rng),
+            dailyEligiblePool,
+            lectorsById,
+            dailyAssignedLectorBySlot,
+            dailyCountByLector,
+            dailyDatesByLector,
+            weeklyDatesByLector,
+            excludedPairs,
+            GetIncludeScore,
+            rng);
 
         var weeklyUnfilledReasonBySlot = new Dictionary<int, string>();
         foreach (MassSlot slot in weeklySlots)
@@ -818,6 +975,20 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
             weeklyUnfilledReasonBySlot,
             _periodMapping);
 
+        IReadOnlyList<ConsecutiveDayAssignmentNotice> consecutiveDayAssignments = DetectConsecutiveDayAssignments(
+            dailyAssignments,
+            weeklyAssignments,
+            (lectorId, firstSlot, secondSlot) => BuildConsecutiveDayRetentionReason(
+                lectorsById[lectorId],
+                firstSlot,
+                secondSlot,
+                dailyCountByLector,
+                weeklyCountByLector,
+                includeScores,
+                specificExcludedPairs,
+                attendedLectors,
+                excludedPairs));
+
         return new ScheduleGenerationResult
         {
             SourceFilePath = input.SourceFilePath,
@@ -834,6 +1005,7 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
             ValidatedLectors = lectors,
             ValidatedRequests = validation.Requests,
             RequestFulfillments = requestFulfillments,
+            ConsecutiveDayAssignments = consecutiveDayAssignments,
             HasSpecificRequestFlagColumn = input.HasSpecificRequestFlagColumn ||
                 input.LectorRows.Any(r => !string.IsNullOrWhiteSpace(r.HasSpecificRequest)),
             TotalLectors = lectors.Count,
@@ -1420,6 +1592,283 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
     }
 
     /// <summary>
+    /// Strictly cross-type-penalty-reducing post-pass on Daily assignments executed after Weekly Mass
+    /// assignments are finalized. Performs constraint-preserving 1-to-1 Daily swaps and same-pool
+    /// fairness-preserving transfers (fromCount - toCount &gt;= 1) that strictly lower total cross-type
+    /// same-day/consecutive-day penalties without ever degrading hard constraints, quotas, include
+    /// preference scores, or Daily workload fairness.
+    /// </summary>
+    private static void ReduceCrossTypeConsecutiveDayConflicts(
+        IReadOnlyList<MassSlot> dailySlots,
+        IReadOnlyList<LectorProfile> dailyEligiblePool,
+        Dictionary<int, LectorProfile> lectorsById,
+        Dictionary<int, int> dailyAssignedLectorBySlot,
+        Dictionary<int, int> dailyCountByLector,
+        Dictionary<int, HashSet<DateOnly>> dailyDatesByLector,
+        Dictionary<int, HashSet<DateOnly>> weeklyDatesByLector,
+        HashSet<(int LectorId, int SlotId)> excludedPairs,
+        Func<int, int, int> getIncludeScore,
+        Random rng)
+    {
+        List<MassSlot> assignedSlots = dailySlots
+            .Where(s => dailyAssignedLectorBySlot.ContainsKey(s.SlotId))
+            .ToList();
+
+        if (assignedSlots.Count == 0)
+        {
+            return;
+        }
+
+        while (true)
+        {
+            bool bestIsSwap = false;
+            MassSlot? bestSlotA = null;
+            MassSlot? bestSlotB = null;
+            int bestTargetLectorId = 0;
+            int bestScoreDelta = int.MinValue;
+            long bestPenaltyDelta = 0L;
+            int bestTieBreak = int.MaxValue;
+
+            for (int i = 0; i < assignedSlots.Count; i++)
+            {
+                MassSlot slotA = assignedSlots[i];
+                int lectorA = dailyAssignedLectorBySlot[slotA.SlotId];
+                long currentPenaltyA = ComputeCrossTypeDatePenalty(weeklyDatesByLector[lectorA], slotA.Date);
+                if (currentPenaltyA == 0L)
+                {
+                    continue;
+                }
+
+                int scoreAA = getIncludeScore(lectorA, slotA.SlotId);
+
+                // 1. Evaluate 1-to-1 swaps between slotA (conflicting) and any other assigned Daily slotB
+                for (int j = 0; j < assignedSlots.Count; j++)
+                {
+                    if (i == j)
+                    {
+                        continue;
+                    }
+
+                    MassSlot slotB = assignedSlots[j];
+                    int lectorB = dailyAssignedLectorBySlot[slotB.SlotId];
+                    if (lectorA == lectorB)
+                    {
+                        continue;
+                    }
+
+                    if (excludedPairs.Contains((lectorA, slotB.SlotId)) ||
+                        excludedPairs.Contains((lectorB, slotA.SlotId)))
+                    {
+                        continue;
+                    }
+
+                    int scoreDelta = (getIncludeScore(lectorA, slotB.SlotId) + getIncludeScore(lectorB, slotA.SlotId)) -
+                                     (scoreAA + getIncludeScore(lectorB, slotB.SlotId));
+                    if (scoreDelta < 0)
+                    {
+                        continue;
+                    }
+
+                    long currentPenaltyB = ComputeCrossTypeDatePenalty(weeklyDatesByLector[lectorB], slotB.Date);
+                    long newPenaltyA = ComputeCrossTypeDatePenalty(weeklyDatesByLector[lectorA], slotB.Date);
+                    long newPenaltyB = ComputeCrossTypeDatePenalty(weeklyDatesByLector[lectorB], slotA.Date);
+                    long penaltyDelta = (newPenaltyA + newPenaltyB) - (currentPenaltyA + currentPenaltyB);
+                    if (penaltyDelta >= 0L)
+                    {
+                        continue;
+                    }
+
+                    if (HasDailySpacingConflictExcludingDate(dailyDatesByLector[lectorA], slotA.Date, slotB.Date) ||
+                        HasDailySpacingConflictExcludingDate(dailyDatesByLector[lectorB], slotB.Date, slotA.Date))
+                    {
+                        continue;
+                    }
+
+                    int tieBreak = rng.Next(MaxTieBreakWeight);
+                    bool isBetter = bestSlotA is null ||
+                                    scoreDelta > bestScoreDelta ||
+                                    (scoreDelta == bestScoreDelta && penaltyDelta < bestPenaltyDelta) ||
+                                    (scoreDelta == bestScoreDelta && penaltyDelta == bestPenaltyDelta && tieBreak < bestTieBreak);
+
+                    if (isBetter)
+                    {
+                        bestIsSwap = true;
+                        bestSlotA = slotA;
+                        bestSlotB = slotB;
+                        bestScoreDelta = scoreDelta;
+                        bestPenaltyDelta = penaltyDelta;
+                        bestTieBreak = tieBreak;
+                    }
+                }
+
+                // 2. Evaluate fairness-preserving transfer of slotA within the same eligibility pool
+                LectorProfile profileA = lectorsById[lectorA];
+                int countA = dailyCountByLector[lectorA];
+                if (countA - 1 < profileA.MinHarian)
+                {
+                    continue;
+                }
+
+                foreach (LectorProfile profileB in dailyEligiblePool)
+                {
+                    int lectorB = profileB.LectorId;
+                    if (lectorB == lectorA || profileB.Eligibility != profileA.Eligibility)
+                    {
+                        continue;
+                    }
+
+                    int countB = dailyCountByLector[lectorB];
+                    if (countA - countB < 1)
+                    {
+                        continue;
+                    }
+
+                    if (profileB.MaxHarian.HasValue && countB >= profileB.MaxHarian.Value)
+                    {
+                        continue;
+                    }
+
+                    if (excludedPairs.Contains((lectorB, slotA.SlotId)))
+                    {
+                        continue;
+                    }
+
+                    int scoreDelta = getIncludeScore(lectorB, slotA.SlotId) - scoreAA;
+                    if (scoreDelta < 0)
+                    {
+                        continue;
+                    }
+
+                    long newPenaltyB = ComputeCrossTypeDatePenalty(weeklyDatesByLector[lectorB], slotA.Date);
+                    long penaltyDelta = newPenaltyB - currentPenaltyA;
+                    if (penaltyDelta >= 0L)
+                    {
+                        continue;
+                    }
+
+                    if (HasDailySpacingConflict(dailyDatesByLector[lectorB], slotA.Date))
+                    {
+                        continue;
+                    }
+
+                    int tieBreak = rng.Next(MaxTieBreakWeight);
+                    bool isBetter = bestSlotA is null ||
+                                    scoreDelta > bestScoreDelta ||
+                                    (scoreDelta == bestScoreDelta && penaltyDelta < bestPenaltyDelta) ||
+                                    (scoreDelta == bestScoreDelta && penaltyDelta == bestPenaltyDelta && tieBreak < bestTieBreak);
+
+                    if (isBetter)
+                    {
+                        bestIsSwap = false;
+                        bestSlotA = slotA;
+                        bestSlotB = null;
+                        bestTargetLectorId = lectorB;
+                        bestScoreDelta = scoreDelta;
+                        bestPenaltyDelta = penaltyDelta;
+                        bestTieBreak = tieBreak;
+                    }
+                }
+            }
+
+            if (bestSlotA is null)
+            {
+                break;
+            }
+
+            if (bestIsSwap && bestSlotB is not null)
+            {
+                int lectorA = dailyAssignedLectorBySlot[bestSlotA.SlotId];
+                int lectorB = dailyAssignedLectorBySlot[bestSlotB.SlotId];
+
+                dailyDatesByLector[lectorA].Remove(bestSlotA.Date);
+                dailyDatesByLector[lectorB].Remove(bestSlotB.Date);
+                dailyDatesByLector[lectorA].Add(bestSlotB.Date);
+                dailyDatesByLector[lectorB].Add(bestSlotA.Date);
+
+                dailyAssignedLectorBySlot[bestSlotA.SlotId] = lectorB;
+                dailyAssignedLectorBySlot[bestSlotB.SlotId] = lectorA;
+            }
+            else
+            {
+                int fromId = dailyAssignedLectorBySlot[bestSlotA.SlotId];
+                int toId = bestTargetLectorId;
+
+                dailyAssignedLectorBySlot[bestSlotA.SlotId] = toId;
+                dailyCountByLector[fromId]--;
+                dailyDatesByLector[fromId].Remove(bestSlotA.Date);
+                dailyCountByLector[toId]++;
+                dailyDatesByLector[toId].Add(bestSlotA.Date);
+            }
+        }
+    }
+
+    private static string BuildConsecutiveDayRetentionReason(
+        LectorProfile lector,
+        MassSlot firstSlot,
+        MassSlot secondSlot,
+        Dictionary<int, int> dailyCountByLector,
+        Dictionary<int, int> weeklyCountByLector,
+        Dictionary<(int LectorId, int SlotId), int> includeScores,
+        HashSet<(int LectorId, int SlotId)> specificExcludedPairs,
+        IReadOnlyList<LectorProfile> attendedLectors,
+        HashSet<(int LectorId, int SlotId)> excludedPairs)
+    {
+        var reasons = new List<string>();
+
+        bool hasIncludeOnPair =
+            (includeScores.TryGetValue((lector.LectorId, firstSlot.SlotId), out int s1) && s1 > 0) ||
+            (includeScores.TryGetValue((lector.LectorId, secondSlot.SlotId), out int s2) && s2 > 0);
+        if (hasIncludeOnPair)
+        {
+            reasons.Add("a higher-priority 'include' preference");
+        }
+
+        bool atMinDaily = (firstSlot.MassType == MassType.Harian || secondSlot.MassType == MassType.Harian) &&
+                          lector.MinHarian > 0 && dailyCountByLector[lector.LectorId] <= lector.MinHarian;
+        bool atMinWeekly = (firstSlot.MassType == MassType.Mingguan || secondSlot.MassType == MassType.Mingguan) &&
+                           lector.MinMingguan > 0 && weeklyCountByLector[lector.LectorId] <= lector.MinMingguan;
+        if (atMinDaily || atMinWeekly)
+        {
+            reasons.Add("minimum duty quota requirements");
+        }
+
+        bool hasAvailabilityRestriction =
+            lector.GeneralAvailability.HasAvailabilityData &&
+            (!lector.GeneralAvailability.IsHarianPagiAvailable ||
+             !lector.GeneralAvailability.IsHarianSoreAvailable ||
+             !lector.GeneralAvailability.IsMingguanPagiAvailable ||
+             !lector.GeneralAvailability.IsMingguanSoreAvailable);
+        bool hasExclusions = specificExcludedPairs.Any(p => p.LectorId == lector.LectorId);
+        if (hasAvailabilityRestriction || hasExclusions)
+        {
+            reasons.Add("General Availability or exclusion constraints");
+        }
+
+        MassSlot? weeklySlot = firstSlot.MassType == MassType.Mingguan
+            ? firstSlot
+            : secondSlot.MassType == MassType.Mingguan
+                ? secondSlot
+                : null;
+        if (weeklySlot is not null)
+        {
+            int eligibleForWeeklySlot = attendedLectors.Count(l => !excludedPairs.Contains((l.LectorId, weeklySlot.SlotId)));
+            int eligibleFemalesForWeeklySlot = attendedLectors.Count(l =>
+                l.Gender == LectorGender.Perempuan && !excludedPairs.Contains((l.LectorId, weeklySlot.SlotId)));
+            if (eligibleForWeeklySlot <= 4 || eligibleFemalesForWeeklySlot <= 2)
+            {
+                reasons.Add("limited eligible candidates or Weekly Mass gender pairing constraints");
+            }
+        }
+
+        if (reasons.Count == 0)
+        {
+            reasons.Add("higher-priority scheduling objectives (workload fairness, quotas, or limited non-conflicting alternatives)");
+        }
+
+        return string.Join("; ", reasons);
+    }
+
+    /// <summary>
     /// Phase 1A for Daily Mass: maximum-cardinality, maximum-preference-weight bipartite matching
     /// (SPFA min-cost max-flow) assigning at most 1 Daily Mass per attended lector to fulfill min_harian = 1.
     /// </summary>
@@ -1656,8 +2105,8 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
                 int lwNode = firstLectorWeekendNode + (li * weekendCount) + wi;
 
                 int includeScore = includeScores.TryGetValue((lector.LectorId, slot.SlotId), out int sc) ? sc : 0;
-                long sameDayPenalty = dailyDates.Contains(slot.Date) ? SameDayCrossTypePenalty : 0L;
-                long cost = (-includeScore * IncludeScoreWeight) + sameDayPenalty + rng.Next(MaxTieBreakWeight);
+                long crossTypePenalty = ComputeCrossTypeDatePenalty(dailyDates, slot.Date);
+                long cost = (-includeScore * IncludeScoreWeight) + crossTypePenalty + rng.Next(MaxTieBreakWeight);
 
                 int targetNode = isMale ? firstSlotMaleGateNode + si : firstSlotNode + si;
                 AddFlowEdge(graph, lwNode, targetNode, capacity: 1, cost: cost);
@@ -1870,8 +2319,8 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
                 }
 
                 int includeScore = includeScores.TryGetValue((lector.LectorId, slot.SlotId), out int sc) ? sc : 0;
-                long sameDayPenalty = dailyDates.Contains(slot.Date) ? SameDayCrossTypePenalty : 0L;
-                long cost = (-includeScore * IncludeScoreWeight) + sameDayPenalty + rng.Next(MaxTieBreakWeight);
+                long crossTypePenalty = ComputeCrossTypeDatePenalty(dailyDates, slot.Date);
+                long cost = (-includeScore * IncludeScoreWeight) + crossTypePenalty + rng.Next(MaxTieBreakWeight);
 
                 int targetNode = isMale ? firstSlotMaleGateNode + si : firstSlotNode + si;
                 AddFlowEdge(graph, lectorNode, targetNode, capacity: 1, cost: cost);
