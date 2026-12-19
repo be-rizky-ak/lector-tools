@@ -17,6 +17,7 @@ internal sealed class ScheduleGeneratorForm : Form
 {
     private static readonly Color WarningRowTint = Color.FromArgb(254, 243, 199);
     private static readonly Color WarningTextColor = Color.FromArgb(146, 64, 14);
+    private static readonly Color InfoRowTint = Color.FromArgb(239, 246, 255);
     private static readonly Color ErrorRowTint = Color.FromArgb(254, 226, 226);
     private static readonly Color ErrorTextColor = Color.FromArgb(153, 27, 27);
     private static readonly Color SuccessTextColor = Color.FromArgb(21, 128, 61);
@@ -972,6 +973,18 @@ internal sealed class ScheduleGeneratorForm : Form
                 _diagnosticsGrid.Rows[rowIdx].DefaultCellStyle.ForeColor = WarningTextColor;
             }
 
+            foreach (ConsecutiveDayAssignmentNotice notice in result.ConsecutiveDayAssignments)
+            {
+                int rowIdx = _diagnosticsGrid.Rows.Add(
+                    "Notice",
+                    ScheduleWarningCategory.ConsecutiveDayDuty.ToString(),
+                    notice.FormatSummaryMessage());
+                _diagnosticsGrid.Rows[rowIdx].DefaultCellStyle.BackColor = InfoRowTint;
+                _diagnosticsGrid.Rows[rowIdx].DefaultCellStyle.ForeColor = EditedTextColor;
+            }
+
+            int totalDiagnosticCount = result.Warnings.Count + result.ConsecutiveDayAssignments.Count;
+
             _dailyTab.Text = $"Daily Schedule ({result.DailyAssignments.Count})";
             _weeklyTab.Text = $"Weekly Schedule ({result.WeeklyAssignments.Count})";
             _summaryTab.Text = $"Duty Summary ({result.LectorSummaries.Count})";
@@ -981,15 +994,27 @@ internal sealed class ScheduleGeneratorForm : Form
             _requestsTab.Text = unfulfilledIncludeCount > 0
                 ? $"Specific Requests ({result.ValidatedRequests.Count} • {unfulfilledIncludeCount} Unfulfilled)"
                 : $"Specific Requests ({result.ValidatedRequests.Count})";
-            _diagnosticsTab.Text = $"Validation & Warnings ({result.Warnings.Count})";
+            _diagnosticsTab.Text = $"Validation & Warnings ({totalDiagnosticCount})";
 
             if (result.Warnings.Count > 0)
             {
-                _statusMetricLabel.Text = $"Generated ({result.Warnings.Count} Warning(s) • Seed {result.RandomSeed.ToString(CultureInfo.InvariantCulture)})";
+                string noticeSuffix = result.ConsecutiveDayAssignments.Count > 0
+                    ? $", {result.ConsecutiveDayAssignments.Count} Consecutive-Day Notice(s)"
+                    : string.Empty;
+                _statusMetricLabel.Text = $"Generated ({result.Warnings.Count} Warning(s){noticeSuffix} • Seed {result.RandomSeed.ToString(CultureInfo.InvariantCulture)})";
                 _statusMetricLabel.ForeColor = WarningTextColor;
                 _bannerPanel.BackColor = WarningRowTint;
                 _bannerLabel.ForeColor = WarningTextColor;
-                _bannerLabel.Text = $"Schedule generated with {result.Warnings.Count} feasibility/coverage warning(s) (Seed {result.RandomSeed.ToString(CultureInfo.InvariantCulture)}). Review the 'Validation & Warnings' tab before exporting.";
+                _bannerLabel.Text = $"Schedule generated with {result.Warnings.Count} feasibility/coverage warning(s){noticeSuffix} (Seed {result.RandomSeed.ToString(CultureInfo.InvariantCulture)}). Review the 'Validation & Warnings' tab before exporting.";
+                _bannerPanel.Visible = true;
+            }
+            else if (result.ConsecutiveDayAssignments.Count > 0)
+            {
+                _statusMetricLabel.Text = $"Valid ({result.ConsecutiveDayAssignments.Count} Consecutive-Day Notice(s) • Seed {result.RandomSeed.ToString(CultureInfo.InvariantCulture)})";
+                _statusMetricLabel.ForeColor = EditedTextColor;
+                _bannerPanel.BackColor = InfoRowTint;
+                _bannerLabel.ForeColor = EditedTextColor;
+                _bannerLabel.Text = $"Schedule is valid with {result.ConsecutiveDayAssignments.Count} retained consecutive-day duty notice(s) (Seed {result.RandomSeed.ToString(CultureInfo.InvariantCulture)}). See the 'Validation & Warnings' tab for details.";
                 _bannerPanel.Visible = true;
             }
             else
