@@ -889,12 +889,20 @@ internal sealed class ScheduleGeneratorForm : Form
                 }
             }
 
-            foreach (LectorRequest req in result.ValidatedRequests)
+            int unfulfilledIncludeCount = 0;
+            for (int reqIdx = 0; reqIdx < result.ValidatedRequests.Count; reqIdx++)
             {
+                LectorRequest req = result.ValidatedRequests[reqIdx];
+                RequestFulfillmentReport? fulfillment = reqIdx < result.RequestFulfillments.Count
+                    ? result.RequestFulfillments[reqIdx]
+                    : null;
+
                 string modeText = req.Mode == RequestMode.Exclude ? "exclude" : "include";
                 string priorityText = req.Mode == RequestMode.Exclude
                     ? "—"
-                    : req.Priority.ToString(CultureInfo.InvariantCulture);
+                    : fulfillment is not null
+                        ? $"{fulfillment.PriorityLabel} ({req.Priority.ToString(CultureInfo.InvariantCulture)})"
+                        : req.Priority.ToString(CultureInfo.InvariantCulture);
                 string massTypeText = req.MassType.HasValue
                     ? req.MassType.Value.ToString().ToLowerInvariant()
                     : "Any";
@@ -906,7 +914,14 @@ internal sealed class ScheduleGeneratorForm : Form
                 string exactTimeText = string.IsNullOrWhiteSpace(req.Time) ? "—" : req.Time;
                 string effectiveTimeText = FormatRequestEffectiveTimes(req);
                 string otherFiltersText = FormatRequestOtherFilters(req);
+                string statusText = fulfillment is not null ? fulfillment.FormatStatusDisplay() : "—";
+                string reasonText = fulfillment is not null ? fulfillment.Reason : "—";
                 string notesText = string.IsNullOrWhiteSpace(req.Notes) ? "—" : req.Notes;
+
+                if (req.Mode == RequestMode.Include && fulfillment is not null && !fulfillment.IsFulfilled)
+                {
+                    unfulfilledIncludeCount++;
+                }
 
                 int rowIdx = _requestsGrid.Rows.Add(
                     req.SourceRowNumber,
@@ -920,15 +935,33 @@ internal sealed class ScheduleGeneratorForm : Form
                     exactTimeText,
                     effectiveTimeText,
                     otherFiltersText,
+                    statusText,
+                    reasonText,
                     notesText);
 
-                if (req.Mode == RequestMode.Exclude)
+                DataGridViewRow reqRow = _requestsGrid.Rows[rowIdx];
+                reqRow.Cells[2].Style.ForeColor = req.Mode == RequestMode.Exclude
+                    ? ErrorTextColor
+                    : SuccessTextColor;
+
+                if (fulfillment is not null)
                 {
-                    _requestsGrid.Rows[rowIdx].Cells[2].Style.ForeColor = ErrorTextColor;
-                }
-                else
-                {
-                    _requestsGrid.Rows[rowIdx].Cells[2].Style.ForeColor = SuccessTextColor;
+                    reqRow.Cells[11].Style.ForeColor = fulfillment.Status switch
+                    {
+                        RequestFulfillmentStatus.Fulfilled => SuccessTextColor,
+                        RequestFulfillmentStatus.NotFulfilledHardEligibility => ErrorTextColor,
+                        _ => WarningTextColor
+                    };
+
+                    if (!fulfillment.IsFulfilled)
+                    {
+                        reqRow.DefaultCellStyle.BackColor = fulfillment.Status == RequestFulfillmentStatus.NotFulfilledHardEligibility
+                            ? MutedRowTint
+                            : WarningRowTint;
+                    }
+
+                    reqRow.Cells[11].ToolTipText = fulfillment.Reason;
+                    reqRow.Cells[12].ToolTipText = fulfillment.Reason;
                 }
             }
 
@@ -945,7 +978,9 @@ internal sealed class ScheduleGeneratorForm : Form
             _availabilityTab.Text = incompleteSpecificCount > 0
                 ? $"Availability ({result.ValidatedLectors.Count} • {incompleteSpecificCount} Incomplete)"
                 : $"Availability ({result.ValidatedLectors.Count})";
-            _requestsTab.Text = $"Specific Requests ({result.ValidatedRequests.Count})";
+            _requestsTab.Text = unfulfilledIncludeCount > 0
+                ? $"Specific Requests ({result.ValidatedRequests.Count} • {unfulfilledIncludeCount} Unfulfilled)"
+                : $"Specific Requests ({result.ValidatedRequests.Count})";
             _diagnosticsTab.Text = $"Validation & Warnings ({result.Warnings.Count})";
 
             if (result.Warnings.Count > 0)
@@ -1387,20 +1422,24 @@ internal sealed class ScheduleGeneratorForm : Form
         grid.Columns.Add("Time", "Time");
         grid.Columns.Add("EffectiveTimes", "Effective Time Window");
         grid.Columns.Add("OtherFilters", "Date Range / Weeks");
+        grid.Columns.Add("FulfillmentStatus", "Status");
+        grid.Columns.Add("FulfillmentReason", "Fulfillment Detail");
         grid.Columns.Add("Notes", "Notes");
 
-        grid.Columns[0].FillWeight = 4;
-        grid.Columns[1].FillWeight = 11;
-        grid.Columns[2].FillWeight = 6;
-        grid.Columns[3].FillWeight = 5;
-        grid.Columns[4].FillWeight = 7;
-        grid.Columns[5].FillWeight = 7;
-        grid.Columns[6].FillWeight = 9;
-        grid.Columns[7].FillWeight = 7;
-        grid.Columns[8].FillWeight = 6;
-        grid.Columns[9].FillWeight = 12;
-        grid.Columns[10].FillWeight = 10;
-        grid.Columns[11].FillWeight = 16;
+        grid.Columns[0].FillWeight = 3;
+        grid.Columns[1].FillWeight = 9;
+        grid.Columns[2].FillWeight = 5;
+        grid.Columns[3].FillWeight = 6;
+        grid.Columns[4].FillWeight = 6;
+        grid.Columns[5].FillWeight = 6;
+        grid.Columns[6].FillWeight = 7;
+        grid.Columns[7].FillWeight = 6;
+        grid.Columns[8].FillWeight = 5;
+        grid.Columns[9].FillWeight = 9;
+        grid.Columns[10].FillWeight = 7;
+        grid.Columns[11].FillWeight = 11;
+        grid.Columns[12].FillWeight = 14;
+        grid.Columns[13].FillWeight = 6;
     }
 
     private static string FormatRequestDayOfWeek(LectorRequest req)
