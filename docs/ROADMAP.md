@@ -21,13 +21,20 @@ This document distinguishes what is shipped and verified in **Lector Tools v1.0*
 
 ---
 
+## v1.1 / Module B — Automated Duty Scheduler (Current)
+
+- **Active Schedule Generator Module (`ScheduleGeneratorForm`)**:
+  - Enabled directly from the Dashboard alongside **LOM Calculator**.
+  - Downloadable 4-sheet input template (`Scheduler_Input_Template.xlsx`) with clean, directly importable `Lectors` and `Requests` sheets plus `Examples` and `Instructions`.
+  - Deterministic Mass slot generation (17 Daily + 6 Weekly = 29 assignments per standard week) for Month & Year or Start Date + Weeks cycles.
+  - Strict attendance eligibility & quota rules, hard exclusions, summed include preference priorities, and two-phase deterministic scheduling (Phase 1 min-cost max-flow + Phase 2 fair load-balanced overflow).
+  - 4-sheet Excel export (`schedule_harian`, `schedule_mingguan`, `checklist_harian`, `checklist_mingguan`) with direct Module A (`LOM Calculator`) compatibility.
+
+---
+
 ## Future Milestones (Planned / Unscheduled)
 
-### v1.x — Quality-of-Life Enhancements (LOM Calculator)
+### Quality-of-Life Enhancements
 - Multi-month LOM trend comparison (comparing several exported monthly summaries side-by-side).
 - Printable PDF/summary award certificate or parish bulletin snippet export.
 - Optional UI language toggle (English / Bahasa Indonesia labels).
-
-### v2.0 — Schedule Generator Module (*Currently Placeholder Only*)
-- Currently represented on the Dashboard solely as a disabled `"Coming Soon"` card and in `LectorTools.Core.Schedulers.IScheduleGenerator` as an empty placeholder contract.
-- **Note**: Parish scheduling constraints, lector availability inputs, Mass slot templates, and fairness rotation rules have **not** been finalized yet and must be explicitly specified and approved by ministry coordinators before implementation begins.

@@ -81,3 +81,60 @@ public interface ISettingsService
 
     Task SaveAsync(AppSettings settings, CancellationToken cancellationToken = default);
 }
+
+/// <summary>
+/// Validates and normalizes imported scheduler input tables ('Lectors' and 'Requests').
+/// </summary>
+public interface ISchedulerInputValidator
+{
+    ScheduleValidationResult Validate(ScheduleInputBatch batch);
+}
+
+/// <summary>
+/// Generates a standardized downloadable scheduler input Excel template (.xlsx).
+/// </summary>
+public interface ISchedulerTemplateGenerator
+{
+    Task GenerateTemplateAsync(
+        string destinationFilePath,
+        CancellationToken cancellationToken = default);
+}
+
+/// <summary>
+/// Reads normalized 'Lectors' and 'Requests' input tables from a scheduler Excel workbook (.xlsx).
+/// </summary>
+public interface ISchedulerInputReader
+{
+    Task<ScheduleInputBatch> ReadAsync(
+        string filePath,
+        CancellationToken cancellationToken = default);
+}
+
+/// <summary>
+/// Exports a generated duty schedule to a 4-sheet Excel workbook (.xlsx)
+/// containing schedule_harian, schedule_mingguan, checklist_harian, and checklist_mingguan.
+/// </summary>
+public interface IScheduleExporter
+{
+    Task ExportAsync(
+        ScheduleGenerationResult result,
+        string destinationFilePath,
+        CancellationToken cancellationToken = default);
+}
+
+/// <summary>
+/// Loads the normalized offline Indonesian Catholic liturgical reading database.
+/// </summary>
+public interface ILiturgicalReadingRepository
+{
+    LiturgicalDatabase LoadDatabase();
+}
+
+/// <summary>
+/// Resolves Indonesian Catholic liturgical readings (Scripture references and titles only)
+/// for a given Mass date and MassType (including Saturday Vigil mapping and solemnity overrides).
+/// </summary>
+public interface ILiturgicalReadingService
+{
+    LiturgicalReadingResolution ResolveReading(DateOnly massDate, MassType massType);
+}

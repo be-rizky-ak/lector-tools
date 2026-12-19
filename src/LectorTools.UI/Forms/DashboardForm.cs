@@ -1,5 +1,6 @@
 using LectorTools.Core.Interfaces;
 using LectorTools.Core.Models;
+using LectorTools.Core.Schedulers;
 using LectorTools.Infrastructure.Excel;
 using LectorTools.Infrastructure.Export;
 using LectorTools.UI.Assets;
@@ -9,7 +10,7 @@ namespace LectorTools.UI.Forms;
 
 /// <summary>
 /// Main Dashboard window for Lector Tools displaying the active LOM Calculator card,
-/// the disabled Schedule Generator placeholder card ("Coming Soon"), and Settings access.
+/// the active Schedule Generator card, and Settings access.
 /// </summary>
 internal sealed class DashboardForm : Form
 {
@@ -20,9 +21,14 @@ internal sealed class DashboardForm : Form
     private readonly ExcelReportExporter _excelExporter;
     private readonly CsvReportExporter _csvExporter;
     private readonly ILomTemplateGenerator _templateGenerator;
+    private readonly ISchedulerTemplateGenerator _schedulerTemplateGenerator;
+    private readonly ISchedulerInputReader _schedulerInputReader;
+    private readonly IScheduleGenerator _scheduleGenerator;
+    private readonly IScheduleExporter _scheduleExporter;
 
     private AppSettings _currentSettings = new();
     private LomCalculatorForm? _openCalculatorForm;
+    private ScheduleGeneratorForm? _openScheduleGeneratorForm;
 
     public DashboardForm(
         ISettingsService settingsService,
@@ -31,7 +37,11 @@ internal sealed class DashboardForm : Form
         ILomCalculator calculator,
         ExcelReportExporter excelExporter,
         CsvReportExporter csvExporter,
-        ILomTemplateGenerator? templateGenerator = null)
+        ILomTemplateGenerator? templateGenerator = null,
+        ISchedulerTemplateGenerator? schedulerTemplateGenerator = null,
+        ISchedulerInputReader? schedulerInputReader = null,
+        IScheduleGenerator? scheduleGenerator = null,
+        IScheduleExporter? scheduleExporter = null)
     {
         _settingsService = settingsService ?? throw new ArgumentNullException(nameof(settingsService));
         _excelReader = excelReader ?? throw new ArgumentNullException(nameof(excelReader));
@@ -40,6 +50,10 @@ internal sealed class DashboardForm : Form
         _excelExporter = excelExporter ?? throw new ArgumentNullException(nameof(excelExporter));
         _csvExporter = csvExporter ?? throw new ArgumentNullException(nameof(csvExporter));
         _templateGenerator = templateGenerator ?? new ExcelTemplateGenerator();
+        _schedulerTemplateGenerator = schedulerTemplateGenerator ?? new ExcelSchedulerTemplateGenerator();
+        _schedulerInputReader = schedulerInputReader ?? new ExcelSchedulerInputReader();
+        _scheduleGenerator = scheduleGenerator ?? new DutyScheduleGenerator();
+        _scheduleExporter = scheduleExporter ?? new ExcelScheduleExporter();
 
         Text = "Lector Tools";
         Icon = AppIcons.CreateApplicationIcon();
@@ -140,13 +154,14 @@ internal sealed class DashboardForm : Form
         {
             Title = "Schedule Generator",
             Subtitle = "Generate monthly lector liturgical schedules.",
-            BadgeText = "Coming Soon",
+            ActionPrompt = "Open Module →",
             IconKind = ModuleCardIconKind.Calendar,
-            IsModuleEnabled = false,
+            IsModuleEnabled = true,
             Dock = DockStyle.Fill,
             Margin = new Padding(12, 4, 0, 4)
         };
         scheduleCard.ApplyInteractiveState();
+        scheduleCard.CardActivated += (_, _) => LaunchScheduleGenerator();
 
         cardsTable.Controls.Add(lomCard, 0, 0);
         cardsTable.Controls.Add(scheduleCard, 1, 0);
@@ -198,6 +213,29 @@ internal sealed class DashboardForm : Form
             _templateGenerator);
 
         _openCalculatorForm.Show(this);
+    }
+
+    private void LaunchScheduleGenerator()
+    {
+        if (_openScheduleGeneratorForm is { IsDisposed: false })
+        {
+            if (_openScheduleGeneratorForm.WindowState == FormWindowState.Minimized)
+            {
+                _openScheduleGeneratorForm.WindowState = FormWindowState.Normal;
+            }
+
+            _openScheduleGeneratorForm.BringToFront();
+            _openScheduleGeneratorForm.Focus();
+            return;
+        }
+
+        _openScheduleGeneratorForm = new ScheduleGeneratorForm(
+            _schedulerTemplateGenerator,
+            _schedulerInputReader,
+            _scheduleGenerator,
+            _scheduleExporter);
+
+        _openScheduleGeneratorForm.Show(this);
     }
 
     private void OpenSettingsDialog()

@@ -1,9 +1,13 @@
+using LectorTools.Core.Models;
+
 namespace LectorTools.Core.Schedulers;
 
 /// <summary>
-/// Placeholder contract reserved for the future Schedule Generator module.
-/// Schedule generation rules and workflows are intentionally unimplemented in v1 ("Coming Soon").
+/// Generates an automated liturgical duty schedule from validated lector attendance and request inputs.
 /// </summary>
 public interface IScheduleGenerator
 {
+    ScheduleGenerationResult Generate(
+        ScheduleInputBatch input,
+        ScheduleCycleConfig cycleConfig);
 }
