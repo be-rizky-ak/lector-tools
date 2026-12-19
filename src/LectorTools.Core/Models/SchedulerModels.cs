@@ -79,7 +79,8 @@ public enum ScheduleWarningCategory
     IncompleteSpecificRequest = 4,
     SpecificRequestFlagMismatch = 5,
     AvailabilityConflict = 6,
-    WorkloadImbalance = 7
+    WorkloadImbalance = 7,
+    ConsecutiveDayDuty = 8
 }
 
 /// <summary>
@@ -661,6 +662,37 @@ public sealed record ScheduleWarning(
     string Message);
 
 /// <summary>
+/// Structured non-fatal diagnostic notice for a retained consecutive-day duty pair
+/// (two assignments for the same lector on adjacent calendar dates, |dateB - dateA| == 1,
+/// across any combination of Daily and Weekly Mass). Same-day assignments are excluded.
+/// </summary>
+public sealed class ConsecutiveDayAssignmentNotice
+{
+    public required int LectorId { get; init; }
+    public required string LectorName { get; init; }
+    public required MassSlot FirstSlot { get; init; }
+    public required DateOnly FirstDate { get; init; }
+    public required MassType FirstMassType { get; init; }
+    public required string FirstDayNameIndonesian { get; init; }
+    public required string FirstTime { get; init; }
+    public required MassSlot SecondSlot { get; init; }
+    public required DateOnly SecondDate { get; init; }
+    public required MassType SecondMassType { get; init; }
+    public required string SecondDayNameIndonesian { get; init; }
+    public required string SecondTime { get; init; }
+    public required string Reason { get; init; }
+
+    public string FormatFirstAssignment() =>
+        $"{FirstDayNameIndonesian} {FirstDate:yyyy-MM-dd} {FirstTime} ({FirstMassType})";
+
+    public string FormatSecondAssignment() =>
+        $"{SecondDayNameIndonesian} {SecondDate:yyyy-MM-dd} {SecondTime} ({SecondMassType})";
+
+    public string FormatSummaryMessage() =>
+        $"Consecutive-day duty for '{LectorName}': {FormatFirstAssignment()} followed by {FormatSecondAssignment()}. Retained because {Reason}.";
+}
+
+/// <summary>
 /// Outcome of a specific scheduling request verified strictly against the final generated schedule.
 /// </summary>
 public enum RequestFulfillmentStatus
@@ -746,6 +778,7 @@ public sealed class ScheduleGenerationResult
     public IReadOnlyList<LectorProfile> ValidatedLectors { get; init; } = [];
     public IReadOnlyList<LectorRequest> ValidatedRequests { get; init; } = [];
     public IReadOnlyList<RequestFulfillmentReport> RequestFulfillments { get; init; } = [];
+    public IReadOnlyList<ConsecutiveDayAssignmentNotice> ConsecutiveDayAssignments { get; init; } = [];
     public bool HasSpecificRequestFlagColumn { get; init; }
     public int TotalLectors { get; init; }
     public int AttendedLectorCount { get; init; }
