@@ -62,9 +62,21 @@ public static class SchedulerValueParser
         }
 
         string trimmed = raw.Trim();
+        if (trimmed.Equals("low", StringComparison.OrdinalIgnoreCase))
+        {
+            priority = 1;
+            return true;
+        }
+
         if (trimmed.Equals("normal", StringComparison.OrdinalIgnoreCase))
         {
             priority = 1;
+            return true;
+        }
+
+        if (trimmed.Equals("medium", StringComparison.OrdinalIgnoreCase))
+        {
+            priority = 2;
             return true;
         }
 
@@ -75,6 +87,26 @@ public static class SchedulerValueParser
         }
 
         return TryParsePositiveInt(trimmed, out priority);
+    }
+
+    public static string FormatPriorityLabel(int priority, string? rawPriority = null)
+    {
+        if (!string.IsNullOrWhiteSpace(rawPriority))
+        {
+            string trimmed = rawPriority.Trim().ToLowerInvariant();
+            if (trimmed is "low" or "normal" or "medium" or "high")
+            {
+                return trimmed;
+            }
+        }
+
+        return priority switch
+        {
+            1 => "normal",
+            2 => "medium",
+            3 => "high",
+            _ => priority.ToString(CultureInfo.InvariantCulture)
+        };
     }
 
     public static bool TryParseBoolean(string? raw, out bool value)

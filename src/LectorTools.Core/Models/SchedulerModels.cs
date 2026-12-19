@@ -448,6 +448,7 @@ public sealed class LectorRequest
     public required string LectorName { get; init; }
     public required RequestMode Mode { get; init; }
     public required int Priority { get; init; }
+    public string? RawPriority { get; init; }
     public int? WeekStart { get; init; }
     public int? WeekEnd { get; init; }
     public DateOnly? DateStart { get; init; }
@@ -660,6 +661,50 @@ public sealed record ScheduleWarning(
     string Message);
 
 /// <summary>
+/// Outcome of a specific scheduling request verified strictly against the final generated schedule.
+/// </summary>
+public enum RequestFulfillmentStatus
+{
+    Fulfilled = 0,
+    NotFulfilledHardEligibility = 1,
+    NotFulfilledSchedulingConstraint = 2,
+    NotSelectedDueToOptimization = 3
+}
+
+/// <summary>
+/// Structured per-request fulfillment diagnostic verified against the final generated assignments.
+/// </summary>
+public sealed class RequestFulfillmentReport
+{
+    public required int SourceRowNumber { get; init; }
+    public string? RequestId { get; init; }
+    public required int LectorId { get; init; }
+    public required string LectorName { get; init; }
+    public required RequestMode Mode { get; init; }
+    public required int Priority { get; init; }
+    public required string PriorityLabel { get; init; }
+    public DateOnly? RequestedDate { get; init; }
+    public string? RequestedTime { get; init; }
+    public required string FilterSummary { get; init; }
+    public required RequestFulfillmentStatus Status { get; init; }
+    public int MatchingSlotCount { get; init; }
+    public int FulfilledSlotCount { get; init; }
+    public IReadOnlyList<string> AssignedSlotDescriptions { get; init; } = [];
+    public required string Reason { get; init; }
+
+    public bool IsFulfilled => Status == RequestFulfillmentStatus.Fulfilled;
+
+    public string FormatStatusDisplay() => Status switch
+    {
+        RequestFulfillmentStatus.Fulfilled => Mode == RequestMode.Exclude ? "Enforced" : "Fulfilled",
+        RequestFulfillmentStatus.NotFulfilledHardEligibility => "Not Fulfilled (Hard Eligibility)",
+        RequestFulfillmentStatus.NotFulfilledSchedulingConstraint => "Not Fulfilled (Scheduling Constraint)",
+        RequestFulfillmentStatus.NotSelectedDueToOptimization => "Not Selected (Competing / Optimization)",
+        _ => Status.ToString()
+    };
+}
+
+/// <summary>
 /// Per-Mass-type workload balance metrics across equally eligible lectors.
 /// </summary>
 public sealed class WorkloadDistributionMetrics
@@ -700,6 +745,7 @@ public sealed class ScheduleGenerationResult
     public WorkloadDistributionMetrics WorkloadMetrics { get; init; } = new();
     public IReadOnlyList<LectorProfile> ValidatedLectors { get; init; } = [];
     public IReadOnlyList<LectorRequest> ValidatedRequests { get; init; } = [];
+    public IReadOnlyList<RequestFulfillmentReport> RequestFulfillments { get; init; } = [];
     public bool HasSpecificRequestFlagColumn { get; init; }
     public int TotalLectors { get; init; }
     public int AttendedLectorCount { get; init; }

@@ -93,17 +93,19 @@ public sealed class LectorRequestValidator
             rowValid = false;
         }
 
-        // 3. priority (optional: 'normal' = 1, 'high' = 3, or positive integer >= 1; default 1)
+        // 3. priority (optional: 'low' = 1, 'normal' = 1, 'medium' = 2, 'high' = 3, or positive integer >= 1; default 1)
         int priority = 1;
+        string? rawPriority = null;
         if (!string.IsNullOrWhiteSpace(raw.Priority))
         {
-            if (!SchedulerValueParser.TryParsePriority(raw.Priority, out int parsedPriority))
+            rawPriority = raw.Priority.Trim();
+            if (!SchedulerValueParser.TryParsePriority(rawPriority, out int parsedPriority))
             {
                 errors.Add(new ScheduleValidationError(
                     sheetName,
                     rowNum,
                     "priority",
-                    $"Invalid 'priority' value '{raw.Priority}'. Expected 'normal', 'high', a positive integer (1 or higher), or blank."));
+                    $"Invalid 'priority' value '{raw.Priority}'. Expected 'low', 'normal', 'medium', 'high', a positive integer (1 or higher), or blank."));
                 rowValid = false;
             }
             else
@@ -379,6 +381,7 @@ public sealed class LectorRequestValidator
             LectorName = resolvedLectorName,
             Mode = mode,
             Priority = priority,
+            RawPriority = rawPriority,
             WeekStart = weekStart,
             WeekEnd = weekEnd,
             DateStart = dateStart,
