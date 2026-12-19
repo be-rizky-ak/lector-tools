@@ -3720,4 +3720,425 @@ public sealed class SchedulerTests
             Assert.Contains("gender pairing", rep.Reason, StringComparison.OrdinalIgnoreCase);
         });
     }
+
+    // =========================================================================
+    // Phase 13: Soft Consecutive-Day Duty Avoidance Across Daily & Weekly Mass
+    // =========================================================================
+
+    [Fact]
+    public void ConsecutiveDayDetector_IdentifiesAllFourMassTypeCombinations_WithoutDoubleCounting_AndExcludesSameDay()
+    {
+        // Covers Scenarios 1, 2, 3, 4, 5, and 9 directly via the detector on actual DateOnly dates:
+        // - Scenario 1: Friday Harian (2026-06-05) -> Saturday Harian (2026-06-06)
+        // - Scenario 2: Friday Harian (2026-06-05) -> Saturday Mingguan (2026-06-06)
+        // - Scenario 3: Saturday Harian (2026-06-06) -> Sunday Mingguan (2026-06-07)
+        // - Scenario 4: Saturday Mingguan (2026-06-06) -> Sunday Harian (2026-06-07)
+        // - Scenario 5: Saturday Mingguan (2026-06-06) -> Sunday Mingguan (2026-06-07)
+        // - Scenario 9: Same-day Saturday Harian (2026-06-06) + Saturday Mingguan (2026-06-06) NOT reported
+        static MassSlot MakeSlot(int id, DateOnly date, string time, MassType type) => new()
+        {
+            SlotId = id,
+            Date = date,
+            DayOfWeek = date.DayOfWeek,
+            DayNameIndonesian = MassSlotGenerator.GetIndonesianDayName(date.DayOfWeek),
+            Time = time,
+            MassType = type,
+            Week = 1,
+            RequiredLectors = type == MassType.Harian ? 1 : 2
+        };
+
+        var fri = new DateOnly(2026, 6, 5);
+        var sat = new DateOnly(2026, 6, 6);
+        var sun = new DateOnly(2026, 6, 7);
+        var mon = new DateOnly(2026, 6, 8);
+
+        var daily = new List<DailyScheduleAssignment>
+        {
+            // Lector 1: Fri Harian -> Sat Harian (Scenario 1)
+            new() { Slot = MakeSlot(1, fri, "05:30", MassType.Harian), LectorId = 1, LectorName = "LektorHH" },
+            new() { Slot = MakeSlot(2, sat, "06:00", MassType.Harian), LectorId = 1, LectorName = "LektorHH" },
+            // Lector 2: Fri Harian -> Sat Mingguan (Scenario 2)
+            new() { Slot = MakeSlot(3, fri, "17:30", MassType.Harian), LectorId = 2, LectorName = "LektorHM" },
+            // Lector 3: Sat Harian -> Sun Mingguan (Scenario 3)
+            new() { Slot = MakeSlot(4, sat, "05:30", MassType.Harian), LectorId = 3, LectorName = "LektorSatHSunM" },
+            // Lector 4: Sat Mingguan -> Sun Harian (Scenario 4)
+            new() { Slot = MakeSlot(5, sun, "05:30", MassType.Harian), LectorId = 4, LectorName = "LektorMH" },
+            // Lector 6: Same-day ONLY (Sat Harian + Sat Mingguan -> Scenario 9, must produce 0 notices)
+            new() { Slot = MakeSlot(6, sat, "06:00", MassType.Harian), LectorId = 6, LectorName = "LektorSameDay" },
+            // Lector 7: Sun Mingguan -> Mon Harian (consecutive across weekend into Monday)
+            new() { Slot = MakeSlot(7, mon, "05:30", MassType.Harian), LectorId = 7, LectorName = "LektorSunMMonH" }
+        };
+
+        var weekly = new List<WeeklyScheduleAssignment>
+        {
+            // Lector 2 on Sat Mingguan; Lector 5 on Sat Mingguan + Sun Mingguan (Scenario 5)
+            new()
+            {
+                Slot = MakeSlot(101, sat, "16:30", MassType.Mingguan),
+                Lector1Id = 2, Lector1Name = "LektorHM", Lector1Gender = LectorGender.Perempuan,
+                Lector2Id = 5, Lector2Name = "LektorMM", Lector2Gender = LectorGender.Perempuan
+            },
+            // Lector 4 on Sat Mingguan; Lector 6 on Sat Mingguan (same-day with slot 6)
+            new()
+            {
+                Slot = MakeSlot(102, sat, "18:30", MassType.Mingguan),
+                Lector1Id = 4, Lector1Name = "LektorMH", Lector1Gender = LectorGender.Perempuan,
+                Lector2Id = 6, Lector2Name = "LektorSameDay", Lector2Gender = LectorGender.Perempuan
+            },
+            // Lector 3 on Sun Mingguan; Lector 5 on Sun Mingguan
+            new()
+            {
+                Slot = MakeSlot(103, sun, "07:00", MassType.Mingguan),
+                Lector1Id = 3, Lector1Name = "LektorSatHSunM", Lector1Gender = LectorGender.Perempuan,
+                Lector2Id = 5, Lector2Name = "LektorMM", Lector2Gender = LectorGender.Perempuan
+            },
+            // Lector 7 on Sun Mingguan
+            new()
+            {
+                Slot = MakeSlot(104, sun, "18:30", MassType.Mingguan),
+                Lector1Id = 7, Lector1Name = "LektorSunMMonH", Lector1Gender = LectorGender.Perempuan
+            }
+        };
+
+        IReadOnlyList<ConsecutiveDayAssignmentNotice> notices =
+            DutyScheduleGenerator.DetectConsecutiveDayAssignments(daily, weekly);
+
+        // Exactly 6 distinct consecutive-day pairs (1 each for Lectors 1,2,3,4,5,7; 0 for Lector 6 SameDay)
+        Assert.Equal(6, notices.Count);
+
+        ConsecutiveDayAssignmentNotice n1 = Assert.Single(notices, n => n.LectorId == 1);
+        Assert.Equal(fri, n1.FirstDate);
+        Assert.Equal(MassType.Harian, n1.FirstMassType);
+        Assert.Equal(sat, n1.SecondDate);
+        Assert.Equal(MassType.Harian, n1.SecondMassType);
+
+        ConsecutiveDayAssignmentNotice n2 = Assert.Single(notices, n => n.LectorId == 2);
+        Assert.Equal(fri, n2.FirstDate);
+        Assert.Equal(MassType.Harian, n2.FirstMassType);
+        Assert.Equal(sat, n2.SecondDate);
+        Assert.Equal(MassType.Mingguan, n2.SecondMassType);
+
+        ConsecutiveDayAssignmentNotice n3 = Assert.Single(notices, n => n.LectorId == 3);
+        Assert.Equal(sat, n3.FirstDate);
+        Assert.Equal(MassType.Harian, n3.FirstMassType);
+        Assert.Equal(sun, n3.SecondDate);
+        Assert.Equal(MassType.Mingguan, n3.SecondMassType);
+
+        ConsecutiveDayAssignmentNotice n4 = Assert.Single(notices, n => n.LectorId == 4);
+        Assert.Equal(sat, n4.FirstDate);
+        Assert.Equal(MassType.Mingguan, n4.FirstMassType);
+        Assert.Equal(sun, n4.SecondDate);
+        Assert.Equal(MassType.Harian, n4.SecondMassType);
+
+        ConsecutiveDayAssignmentNotice n5 = Assert.Single(notices, n => n.LectorId == 5);
+        Assert.Equal(sat, n5.FirstDate);
+        Assert.Equal(MassType.Mingguan, n5.FirstMassType);
+        Assert.Equal(sun, n5.SecondDate);
+        Assert.Equal(MassType.Mingguan, n5.SecondMassType);
+
+        Assert.DoesNotContain(notices, n => n.LectorId == 6);
+
+        ConsecutiveDayAssignmentNotice n7 = Assert.Single(notices, n => n.LectorId == 7);
+        Assert.Equal(sun, n7.FirstDate);
+        Assert.Equal(MassType.Mingguan, n7.FirstMassType);
+        Assert.Equal(mon, n7.SecondDate);
+        Assert.Equal(MassType.Harian, n7.SecondMassType);
+    }
+
+    [Fact]
+    public void ConsecutiveDayAvoidance_AvoidsFridayHarianToSaturdayMingguan_AndSaturdayHarianToSundayMingguan_AcrossMultipleSeeds()
+    {
+        // Scenarios 2, 3, and 6: With 18 attended lectors (9 Laki-laki, 9 Perempuan) over a 2-week cycle,
+        // plenty of equally valid non-conflicting alternatives exist. Across multiple seeds, the scheduler
+        // must avoid consecutive-day cross-type assignments (Fri Harian->Sat Mingguan, Sat Harian->Sun Mingguan,
+        // Sun Mingguan->Mon Harian) while preserving Daily spacing, Weekly max-1/week, gender pairing, and fairness.
+        var lectors = new List<RawLectorInputRow>();
+        for (int i = 1; i <= 18; i++)
+        {
+            string gender = i % 2 == 0 ? "Perempuan" : "Laki-laki";
+            lectors.Add(Lector(i + 1, $"Lektor{i:D2}", "Ya", "Tidak", gender: gender));
+        }
+
+        var batch = new ScheduleInputBatch
+        {
+            HasGeneralAvailabilityColumns = true,
+            LectorRows = lectors
+        };
+
+        int[] seeds = [11, 22, 33, 44, 55, 66, 77, 88];
+        foreach (int seed in seeds)
+        {
+            ScheduleGenerationResult result = _generator.Generate(
+                batch,
+                ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 2, randomSeed: seed));
+
+            Assert.True(result.IsValid);
+            Assert.Empty(result.Warnings);
+            Assert.Equal(34, result.FilledDailySlots);
+            Assert.Equal(24, result.FilledWeeklyPositions);
+            Assert.True(result.WorkloadMetrics.DailySpread <= 1);
+            Assert.True(result.WorkloadMetrics.WeeklySpread <= 1);
+
+            // Zero consecutive-day assignments should remain when ample alternatives exist
+            Assert.Empty(result.ConsecutiveDayAssignments);
+            Assert.Empty(DutyScheduleGenerator.DetectConsecutiveDayAssignments(result.DailyAssignments, result.WeeklyAssignments));
+        }
+    }
+
+    [Fact]
+    public void ConsecutiveDayAvoidance_AvoidsAdjacentDailySlotWhenWeeklyIncludeFixesWeekend_AcrossSeeds()
+    {
+        // Scenario 2 & 3 reverse direction (Weekly -> Daily feedback):
+        // Target lector 'Sinta' has a high-priority include on Sunday Mingguan (2026-06-07 07:00),
+        // and another lector 'Budi' has a high-priority include on Saturday Mingguan (2026-06-06 16:30).
+        // With 16 attended lectors over 2 weeks, Sinta must NOT be assigned to Sat Harian (2026-06-06)
+        // or Mon Harian (2026-06-08), and Budi must NOT be assigned to Fri Harian (2026-06-05).
+        var lectors = new List<RawLectorInputRow>
+        {
+            Lector(2, "Sinta", "Ya", "Tidak", gender: "Perempuan", hasSpecific: "Ya"),
+            Lector(3, "Budi", "Ya", "Tidak", gender: "Laki-laki", hasSpecific: "Ya")
+        };
+        for (int i = 3; i <= 16; i++)
+        {
+            string gender = i % 2 == 0 ? "Perempuan" : "Laki-laki";
+            lectors.Add(Lector(i + 1, $"Pool{i:D2}", "Ya", "Tidak", gender: gender));
+        }
+
+        var batch = new ScheduleInputBatch
+        {
+            HasGeneralAvailabilityColumns = true,
+            HasSpecificRequestFlagColumn = true,
+            LectorRows = lectors,
+            RequestRows =
+            [
+                Request(2, "Sinta", "include", priority: "high", massType: "mingguan", time: "07:00", specificDate: "2026-06-07"),
+                Request(3, "Budi", "include", priority: "high", massType: "mingguan", time: "16:30", specificDate: "2026-06-06")
+            ]
+        };
+
+        foreach (int seed in new[] { 101, 202, 303, 404, 505 })
+        {
+            ScheduleGenerationResult result = _generator.Generate(
+                batch,
+                ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 2, randomSeed: seed));
+
+            Assert.True(result.IsValid);
+            Assert.Empty(result.Warnings);
+            Assert.All(result.RequestFulfillments, r => Assert.True(r.IsFulfilled));
+
+            // Sinta got Sunday Mingguan 2026-06-07 and has NO adjacent Daily on 2026-06-06 or 2026-06-08
+            Assert.DoesNotContain(result.DailyAssignments, a =>
+                a.LectorName == "Sinta" &&
+                (a.Slot.Date == new DateOnly(2026, 6, 6) || a.Slot.Date == new DateOnly(2026, 6, 8)));
+
+            // Budi got Saturday Mingguan 2026-06-06 and has NO adjacent Daily on 2026-06-05
+            Assert.DoesNotContain(result.DailyAssignments, a =>
+                a.LectorName == "Budi" && a.Slot.Date == new DateOnly(2026, 6, 5));
+
+            Assert.Empty(result.ConsecutiveDayAssignments);
+        }
+    }
+
+    [Fact]
+    public void ConsecutiveDayAvoidance_RemainsAllowedWhenUnavoidable_StaysValid_AndEmitsStructuredNotice()
+    {
+        // Scenario 7: In a 1-week schedule with exactly 12 attended lectors (12 Weekly positions),
+        // every lector must serve on the weekend (4 on Sat Mingguan, 8 on Sun Mingguan).
+        // The 2 Saturday Harian slots (2026-06-06) must therefore be assigned to lectors who also serve
+        // on that weekend — the solver prefers Sat Harian + Sun Mingguan (consecutive, penalty 20,000)
+        // over Sat Harian + Sat Mingguan (same-day, penalty 50,000), keeps the schedule completely valid,
+        // and reports structured ConsecutiveDayAssignments notices with lector, both dates, both Mass types, and reason.
+        List<RawLectorInputRow> lectors = Enumerable.Range(1, 12)
+            .Select(i => Lector(i + 1, $"Tight{i:D2}", "Ya", "Tidak", gender: i <= 6 ? "Perempuan" : "Laki-laki"))
+            .ToList();
+
+        ScheduleGenerationResult result = _generator.Generate(
+            new ScheduleInputBatch { HasGeneralAvailabilityColumns = true, LectorRows = lectors },
+            ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 1, randomSeed: 42));
+
+        Assert.True(result.IsValid);
+        Assert.Empty(result.ValidationErrors);
+        Assert.Empty(result.Warnings);
+        Assert.Equal(17, result.FilledDailySlots);
+        Assert.Equal(12, result.FilledWeeklyPositions);
+
+        // Exactly 2 Saturday Harian -> Sunday Mingguan notices retained (0 Friday Harian -> Sat Mingguan!)
+        Assert.Equal(2, result.ConsecutiveDayAssignments.Count);
+        Assert.All(result.ConsecutiveDayAssignments, notice =>
+        {
+            Assert.False(string.IsNullOrWhiteSpace(notice.LectorName));
+            Assert.Equal(new DateOnly(2026, 6, 6), notice.FirstDate);
+            Assert.Equal(MassType.Harian, notice.FirstMassType);
+            Assert.Equal(new DateOnly(2026, 6, 7), notice.SecondDate);
+            Assert.Equal(MassType.Mingguan, notice.SecondMassType);
+            Assert.Equal(1, notice.SecondDate.DayNumber - notice.FirstDate.DayNumber);
+            Assert.False(string.IsNullOrWhiteSpace(notice.FirstTime));
+            Assert.False(string.IsNullOrWhiteSpace(notice.SecondTime));
+            Assert.False(string.IsNullOrWhiteSpace(notice.Reason));
+
+            string summary = notice.FormatSummaryMessage();
+            Assert.Contains(notice.LectorName, summary);
+            Assert.Contains("2026-06-06", summary);
+            Assert.Contains("2026-06-07", summary);
+            Assert.Contains("Harian", summary);
+            Assert.Contains("Mingguan", summary);
+        });
+    }
+
+    [Fact]
+    public void ConsecutiveDayAvoidance_HighPriorityIncludeRequestsRetainPrecedence_AndReportIncludeReason()
+    {
+        // Scenario 8: A lector with high-priority 'include' requests on BOTH Friday Harian (2026-06-05 05:30)
+        // AND Saturday Mingguan (2026-06-06 16:30) must have BOTH requests honored (include > consecutive-day avoidance),
+        // schedule remains valid, and the retained consecutive-day notice explains the include preference.
+        var lectors = new List<RawLectorInputRow>
+        {
+            Lector(2, "Maria", "Ya", "Tidak", gender: "Perempuan", hasSpecific: "Ya")
+        };
+        for (int i = 2; i <= 16; i++)
+        {
+            string gender = i % 2 == 0 ? "Perempuan" : "Laki-laki";
+            lectors.Add(Lector(i + 1, $"Other{i:D2}", "Ya", "Tidak", gender: gender));
+        }
+
+        var batch = new ScheduleInputBatch
+        {
+            HasGeneralAvailabilityColumns = true,
+            HasSpecificRequestFlagColumn = true,
+            LectorRows = lectors,
+            RequestRows =
+            [
+                Request(2, "Maria", "include", priority: "high", massType: "harian", time: "05:30", specificDate: "2026-06-05"),
+                Request(3, "Maria", "include", priority: "high", massType: "mingguan", time: "16:30", specificDate: "2026-06-06")
+            ]
+        };
+
+        foreach (int seed in new[] { 7, 19, 83 })
+        {
+            ScheduleGenerationResult result = _generator.Generate(
+                batch,
+                ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 2, randomSeed: seed));
+
+            Assert.True(result.IsValid);
+            Assert.Empty(result.ValidationErrors);
+            Assert.All(result.RequestFulfillments, r => Assert.True(r.IsFulfilled));
+
+            Assert.Contains(result.DailyAssignments, a =>
+                a.LectorName == "Maria" && a.Slot.Date == new DateOnly(2026, 6, 5) && a.Slot.Time == "05:30");
+            Assert.Contains(result.WeeklyAssignments, a =>
+                (a.Lector1Name == "Maria" || a.Lector2Name == "Maria") &&
+                a.Slot.Date == new DateOnly(2026, 6, 6) && a.Slot.Time == "16:30");
+
+            ConsecutiveDayAssignmentNotice mariaNotice = Assert.Single(result.ConsecutiveDayAssignments, n => n.LectorName == "Maria");
+            Assert.Equal(new DateOnly(2026, 6, 5), mariaNotice.FirstDate);
+            Assert.Equal(MassType.Harian, mariaNotice.FirstMassType);
+            Assert.Equal(new DateOnly(2026, 6, 6), mariaNotice.SecondDate);
+            Assert.Equal(MassType.Mingguan, mariaNotice.SecondMassType);
+            Assert.Contains("include", mariaNotice.Reason, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    [Fact]
+    public void ConsecutiveDayAvoidance_SameDayCrossTypeAssignment_IsNotReportedAsConsecutiveDay()
+    {
+        // Scenario 9 (end-to-end): Lector 'Agnes' requests BOTH Saturday Harian (2026-06-06 05:30)
+        // AND Saturday Mingguan (2026-06-06 16:30) with high priority. Both are honored on the same day,
+        // and Agnes must NOT appear in ConsecutiveDayAssignments because dateA == dateB.
+        var lectors = new List<RawLectorInputRow>
+        {
+            Lector(2, "Agnes", "Ya", "Tidak", gender: "Perempuan", hasSpecific: "Ya")
+        };
+        for (int i = 2; i <= 18; i++)
+        {
+            string gender = i % 2 == 0 ? "Perempuan" : "Laki-laki";
+            lectors.Add(Lector(i + 1, $"Peer{i:D2}", "Ya", "Tidak", gender: gender));
+        }
+
+        var batch = new ScheduleInputBatch
+        {
+            HasGeneralAvailabilityColumns = true,
+            HasSpecificRequestFlagColumn = true,
+            LectorRows = lectors,
+            RequestRows =
+            [
+                Request(2, "Agnes", "include", priority: "high", massType: "harian", time: "05:30", specificDate: "2026-06-06"),
+                Request(3, "Agnes", "include", priority: "high", massType: "mingguan", time: "16:30", specificDate: "2026-06-06")
+            ]
+        };
+
+        ScheduleGenerationResult result = _generator.Generate(
+            batch,
+            ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 2, randomSeed: 99));
+
+        Assert.True(result.IsValid);
+        Assert.Contains(result.DailyAssignments, a => a.LectorName == "Agnes" && a.Slot.Date == new DateOnly(2026, 6, 6));
+        Assert.Contains(result.WeeklyAssignments, a =>
+            (a.Lector1Name == "Agnes" || a.Lector2Name == "Agnes") && a.Slot.Date == new DateOnly(2026, 6, 6));
+
+        // Same-day assignment must NOT be classified as consecutive-day
+        Assert.DoesNotContain(result.ConsecutiveDayAssignments, n => n.LectorName == "Agnes");
+    }
+
+    [Fact]
+    public void ConsecutiveDayAvoidance_PreservesRandomSeedReproducibility_GenderPairing_AndWorkloadFairness()
+    {
+        // Scenario 10: Verify identical seed produces identical schedule & notices,
+        // different seeds still produce varied valid schedules, Weekly gender pairing (L+P & P+P allowed, L+L rejected)
+        // is strictly enforced, and Daily/Weekly workload spreads stay <= 1.
+        var lectors = new List<RawLectorInputRow>();
+        for (int i = 1; i <= 18; i++)
+        {
+            // 6 Laki-laki + 12 Perempuan -> exercises both L+P and P+P pairings
+            string gender = i <= 6 ? "Laki-laki" : "Perempuan";
+            lectors.Add(Lector(i + 1, $"Member{i:D2}", "Ya", "Tidak", gender: gender));
+        }
+
+        var batch = new ScheduleInputBatch
+        {
+            HasGeneralAvailabilityColumns = true,
+            LectorRows = lectors
+        };
+
+        ScheduleGenerationResult runA1 = _generator.Generate(
+            batch,
+            ScheduleCycleConfig.ForCalendarMonth(2026, 7, randomSeed: 202607));
+        ScheduleGenerationResult runA2 = _generator.Generate(
+            batch,
+            ScheduleCycleConfig.ForCalendarMonth(2026, 7, randomSeed: 202607));
+        ScheduleGenerationResult runB = _generator.Generate(
+            batch,
+            ScheduleCycleConfig.ForCalendarMonth(2026, 7, randomSeed: 999999));
+
+        Assert.True(runA1.IsValid);
+        Assert.True(runA2.IsValid);
+        Assert.True(runB.IsValid);
+
+        // Exact seed reproducibility
+        Assert.Equal(
+            runA1.DailyAssignments.Select(a => a.LectorId),
+            runA2.DailyAssignments.Select(a => a.LectorId));
+        Assert.Equal(
+            runA1.WeeklyAssignments.Select(a => (a.Lector1Id, a.Lector2Id)),
+            runA2.WeeklyAssignments.Select(a => (a.Lector1Id, a.Lector2Id)));
+        Assert.Equal(runA1.ConsecutiveDayAssignments.Count, runA2.ConsecutiveDayAssignments.Count);
+
+        // Different seed produces distinct assignments
+        Assert.NotEqual(
+            runA1.DailyAssignments.Select(a => a.LectorId),
+            runB.DailyAssignments.Select(a => a.LectorId));
+
+        foreach (ScheduleGenerationResult run in new[] { runA1, runB })
+        {
+            Assert.Empty(run.Warnings);
+            Assert.Empty(run.ConsecutiveDayAssignments);
+            Assert.True(run.WorkloadMetrics.DailySpread <= 1);
+            Assert.True(run.WorkloadMetrics.WeeklySpread <= 1);
+            Assert.All(run.WeeklyAssignments, w =>
+            {
+                Assert.True(w.IsFullyFilled);
+                Assert.NotEqual(w.Lector1Id, w.Lector2Id);
+                Assert.False(w.Lector1Gender == LectorGender.LakiLaki && w.Lector2Gender == LectorGender.LakiLaki);
+            });
+        }
+    }
 }
