@@ -23,7 +23,7 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
     // Priority 4 (Minimum Quotas) > Priority 5 (Include Preferences) > Priority 6 (Convex Fairness)
     // > Cross-type same-day > Priority 7 (Controlled randomized tie-break strictly in [0, MaxTieBreakWeight - 1])
     private const long QuotaBonus = 1_000_000_000_000L;
-    private const long IncludeScoreWeight = 10_000_000L;
+    private const long IncludeScoreWeight = 100_000_000L;
     private const long FairnessStepWeight = 1_000_000L;
     private const long SameDayCrossTypePenalty = 50_000L;
     private const long Phase1DailyDaySpreadPenalty = 2_000L;
@@ -287,7 +287,30 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
         // (|d1 - d2| >= 2) is automatically satisfied while preventing starvation.
         // Shuffled lector/slot orderings and bounded random tie-break weights ensure
         // varied Daily sequences across seeds without affecting quota or include scores.
+        // Also softly avoids stealing slots coveted by Excused lectors when other slots exist.
         // =========================================================================
+        var maxExcusedIncludeScoreBySlot = new Dictionary<int, int>(dailySlots.Count);
+        foreach (MassSlot slot in dailySlots)
+        {
+            int maxExcusedScore = 0;
+            foreach (LectorProfile excusedLector in excusedLectors)
+            {
+                if (!excludedPairs.Contains((excusedLector.LectorId, slot.SlotId)))
+                {
+                    int score = GetIncludeScore(excusedLector.LectorId, slot.SlotId);
+                    if (score > maxExcusedScore)
+                    {
+                        maxExcusedScore = score;
+                    }
+                }
+            }
+
+            if (maxExcusedScore > 0)
+            {
+                maxExcusedIncludeScoreBySlot[slot.SlotId] = maxExcusedScore;
+            }
+        }
+
         List<LectorProfile> shuffledAttendedForDaily = ShuffleCopy(attendedLectors, rng);
         List<MassSlot> shuffledDailySlots = ShuffleCopy(dailySlots, rng);
 
@@ -296,6 +319,7 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
             shuffledDailySlots,
             excludedPairs,
             includeScores,
+            maxExcusedIncludeScoreBySlot,
             rng);
 
         foreach ((int lectorId, int slotId) in phase1DailyMatches)
@@ -306,7 +330,7 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
         }
 
         // =========================================================================
-        // PHASE 2A: Daily Mass Overflow Distribution (Hard Spacing + Convex Fairness)
+        // PHASE 2A: Daily Mass Overflow Distribution (Hard Spacing + Preference-First + Convex Fairness)
         // =========================================================================
         List<LectorProfile> dailyEligiblePool = ShuffleCopy(
             attendedLectors
@@ -325,9 +349,15 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
 
         while (remainingDailySlots.Count > 0)
         {
-            // Pick the most-constrained remaining Daily slot first (fewest spacing-valid candidates, then Date, then random tie-break)
+            // Pick next Daily slot:
+            // 1. Critically constrained slots (<= 1 spacing-valid candidate) first so coverage is never lost.
+            // 2. Preference-bearing slots (highest available includeScore descending) before zero-preference slots,
+            //    preventing self-inflicted adjacent-day spacing conflicts or premature max_harian exhaustion.
+            // 3. Fewest spacing-valid candidates, then Date, then random tie-break.
             MassSlot? nextSlot = null;
             List<LectorProfile>? nextCandidates = null;
+            bool nextIsCritical = false;
+            int nextBestIncludeScore = -1;
 
             foreach (MassSlot slot in remainingDailySlots)
             {
@@ -335,14 +365,52 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
                     .Where(l => CanAssignDailySlot(l, slot))
                     .ToList();
 
-                if (nextSlot is null ||
-                    candidates.Count < nextCandidates!.Count ||
-                    (candidates.Count == nextCandidates.Count &&
-                     (slot.Date < nextSlot.Date ||
-                      (slot.Date == nextSlot.Date && dailySlotTieBreak[slot.SlotId] < dailySlotTieBreak[nextSlot.SlotId]))))
+                bool isCritical = candidates.Count <= 1;
+                int bestIncludeScore = 0;
+                foreach (LectorProfile candidate in candidates)
+                {
+                    int score = GetIncludeScore(candidate.LectorId, slot.SlotId);
+                    if (score > bestIncludeScore)
+                    {
+                        bestIncludeScore = score;
+                    }
+                }
+
+                bool isBetter = nextSlot is null;
+                if (!isBetter)
+                {
+                    if (isCritical != nextIsCritical)
+                    {
+                        isBetter = isCritical;
+                    }
+                    else if (isCritical)
+                    {
+                        isBetter = candidates.Count < nextCandidates!.Count ||
+                            (candidates.Count == nextCandidates.Count &&
+                             (bestIncludeScore > nextBestIncludeScore ||
+                              (bestIncludeScore == nextBestIncludeScore &&
+                               (slot.Date < nextSlot!.Date ||
+                                (slot.Date == nextSlot.Date && dailySlotTieBreak[slot.SlotId] < dailySlotTieBreak[nextSlot.SlotId])))));
+                    }
+                    else if (bestIncludeScore != nextBestIncludeScore)
+                    {
+                        isBetter = bestIncludeScore > nextBestIncludeScore;
+                    }
+                    else
+                    {
+                        isBetter = candidates.Count < nextCandidates!.Count ||
+                            (candidates.Count == nextCandidates.Count &&
+                             (slot.Date < nextSlot!.Date ||
+                              (slot.Date == nextSlot.Date && dailySlotTieBreak[slot.SlotId] < dailySlotTieBreak[nextSlot.SlotId])));
+                    }
+                }
+
+                if (isBetter)
                 {
                     nextSlot = slot;
                     nextCandidates = candidates;
+                    nextIsCritical = isCritical;
+                    nextBestIncludeScore = bestIncludeScore;
                 }
             }
 
@@ -466,6 +534,19 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
                     $"Daily Mass slot {unfilled.DayNameIndonesian} {unfilled.Date:yyyy-MM-dd} {unfilled.Time} (Week {unfilled.Week}) could not be filled ({reason}) and was left blank."));
             }
         }
+
+        // Post-pass Daily include preference optimization (strictly score-improving swaps & transfers
+        // preserving all hard constraints: eligibility, availability, exclude, min/max quotas, Daily spacing)
+        OptimizeDailyIncludePreferences(
+            ShuffleCopy(dailySlots, rng),
+            dailyEligiblePool,
+            lectorsById,
+            dailyAssignedLectorBySlot,
+            dailyCountByLector,
+            dailyDatesByLector,
+            excludedPairs,
+            GetIncludeScore,
+            rng);
 
         // Integrated bounded convex fairness pass for Daily Mass (preserves all hard constraints & include scores)
         RebalanceDailyWorkload(
@@ -721,6 +802,22 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
             });
         }
 
+        List<RequestFulfillmentReport> requestFulfillments = EvaluateRequestFulfillments(
+            validation.Requests,
+            lectorsById,
+            allSlots,
+            cycleStart,
+            cycleEnd,
+            dailyAssignedLectorBySlot,
+            weeklyAssignedLectorsBySlot,
+            dailyCountByLector,
+            dailyDatesByLector,
+            assignedWeeklyLectorsByWeekend,
+            specificExcludedPairs,
+            includeScores,
+            weeklyUnfilledReasonBySlot,
+            _periodMapping);
+
         return new ScheduleGenerationResult
         {
             SourceFilePath = input.SourceFilePath,
@@ -736,6 +833,7 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
             WorkloadMetrics = workloadMetrics,
             ValidatedLectors = lectors,
             ValidatedRequests = validation.Requests,
+            RequestFulfillments = requestFulfillments,
             HasSpecificRequestFlagColumn = input.HasSpecificRequestFlagColumn ||
                 input.LectorRows.Any(r => !string.IsNullOrWhiteSpace(r.HasSpecificRequest)),
             TotalLectors = lectors.Count,
@@ -1026,6 +1124,193 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
         return true;
     }
 
+    private static bool HasDailySpacingConflictExcludingDate(
+        HashSet<DateOnly> assignedDailyDates,
+        DateOnly excludedDate,
+        DateOnly candidateDate)
+    {
+        foreach (DateOnly existing in assignedDailyDates)
+        {
+            if (existing == excludedDate)
+            {
+                continue;
+            }
+
+            if (Math.Abs(existing.DayNumber - candidateDate.DayNumber) <= 1)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Strictly score-improving post-pass for Daily Mass that executes constraint-preserving
+    /// 1-to-1 swaps and direct transfers whenever a feasible move strictly increases summed include
+    /// preference scores (e.g., when Phase 1A assigned a zero-preference lector to a slot desired by
+    /// another eligible lector). Guaranteed to terminate because each accepted move strictly increases
+    /// the bounded integer total include score.
+    /// </summary>
+    private static void OptimizeDailyIncludePreferences(
+        IReadOnlyList<MassSlot> dailySlots,
+        IReadOnlyList<LectorProfile> dailyEligiblePool,
+        Dictionary<int, LectorProfile> lectorsById,
+        Dictionary<int, int> dailyAssignedLectorBySlot,
+        Dictionary<int, int> dailyCountByLector,
+        Dictionary<int, HashSet<DateOnly>> dailyDatesByLector,
+        HashSet<(int LectorId, int SlotId)> excludedPairs,
+        Func<int, int, int> getIncludeScore,
+        Random rng)
+    {
+        List<MassSlot> assignedSlots = dailySlots
+            .Where(s => dailyAssignedLectorBySlot.ContainsKey(s.SlotId))
+            .ToList();
+
+        if (assignedSlots.Count == 0)
+        {
+            return;
+        }
+
+        while (true)
+        {
+            bool bestIsSwap = false;
+            MassSlot? bestSlotA = null;
+            MassSlot? bestSlotB = null;
+            int bestTargetLectorId = 0;
+            long bestCost = long.MaxValue;
+
+            // 1. Evaluate 1-to-1 swaps between two assigned Daily slots (preserves all duty counts & quotas)
+            for (int i = 0; i < assignedSlots.Count; i++)
+            {
+                MassSlot slotA = assignedSlots[i];
+                int lectorA = dailyAssignedLectorBySlot[slotA.SlotId];
+                int scoreAA = getIncludeScore(lectorA, slotA.SlotId);
+
+                for (int j = i + 1; j < assignedSlots.Count; j++)
+                {
+                    MassSlot slotB = assignedSlots[j];
+                    int lectorB = dailyAssignedLectorBySlot[slotB.SlotId];
+                    if (lectorA == lectorB)
+                    {
+                        continue;
+                    }
+
+                    if (excludedPairs.Contains((lectorA, slotB.SlotId)) ||
+                        excludedPairs.Contains((lectorB, slotA.SlotId)))
+                    {
+                        continue;
+                    }
+
+                    int scoreDelta = (getIncludeScore(lectorA, slotB.SlotId) + getIncludeScore(lectorB, slotA.SlotId)) -
+                                     (scoreAA + getIncludeScore(lectorB, slotB.SlotId));
+                    if (scoreDelta <= 0)
+                    {
+                        continue;
+                    }
+
+                    if (HasDailySpacingConflictExcludingDate(dailyDatesByLector[lectorA], slotA.Date, slotB.Date) ||
+                        HasDailySpacingConflictExcludingDate(dailyDatesByLector[lectorB], slotB.Date, slotA.Date))
+                    {
+                        continue;
+                    }
+
+                    long cost = (-scoreDelta * IncludeScoreWeight) + rng.Next(MaxTieBreakWeight);
+                    if (bestSlotA is null || cost < bestCost)
+                    {
+                        bestIsSwap = true;
+                        bestSlotA = slotA;
+                        bestSlotB = slotB;
+                        bestCost = cost;
+                    }
+                }
+
+                // 2. Evaluate direct transfer of slotA from lectorA to another eligible lectorB
+                LectorProfile profileA = lectorsById[lectorA];
+                int countA = dailyCountByLector[lectorA];
+                if (countA - 1 < profileA.MinHarian)
+                {
+                    continue;
+                }
+
+                foreach (LectorProfile profileB in dailyEligiblePool)
+                {
+                    int lectorB = profileB.LectorId;
+                    if (lectorB == lectorA)
+                    {
+                        continue;
+                    }
+
+                    int countB = dailyCountByLector[lectorB];
+                    if (profileB.MaxHarian.HasValue && countB >= profileB.MaxHarian.Value)
+                    {
+                        continue;
+                    }
+
+                    if (excludedPairs.Contains((lectorB, slotA.SlotId)))
+                    {
+                        continue;
+                    }
+
+                    int scoreDelta = getIncludeScore(lectorB, slotA.SlotId) - scoreAA;
+                    if (scoreDelta <= 0)
+                    {
+                        continue;
+                    }
+
+                    if (HasDailySpacingConflict(dailyDatesByLector[lectorB], slotA.Date))
+                    {
+                        continue;
+                    }
+
+                    long fairnessDelta = 2L * (countB - countA + 1);
+                    long cost = (-scoreDelta * IncludeScoreWeight) +
+                                (fairnessDelta * FairnessStepWeight) +
+                                rng.Next(MaxTieBreakWeight);
+
+                    if (bestSlotA is null || cost < bestCost)
+                    {
+                        bestIsSwap = false;
+                        bestSlotA = slotA;
+                        bestSlotB = null;
+                        bestTargetLectorId = lectorB;
+                        bestCost = cost;
+                    }
+                }
+            }
+
+            if (bestSlotA is null)
+            {
+                break;
+            }
+
+            if (bestIsSwap && bestSlotB is not null)
+            {
+                int lectorA = dailyAssignedLectorBySlot[bestSlotA.SlotId];
+                int lectorB = dailyAssignedLectorBySlot[bestSlotB.SlotId];
+
+                dailyDatesByLector[lectorA].Remove(bestSlotA.Date);
+                dailyDatesByLector[lectorB].Remove(bestSlotB.Date);
+                dailyDatesByLector[lectorA].Add(bestSlotB.Date);
+                dailyDatesByLector[lectorB].Add(bestSlotA.Date);
+
+                dailyAssignedLectorBySlot[bestSlotA.SlotId] = lectorB;
+                dailyAssignedLectorBySlot[bestSlotB.SlotId] = lectorA;
+            }
+            else
+            {
+                int fromId = dailyAssignedLectorBySlot[bestSlotA.SlotId];
+                int toId = bestTargetLectorId;
+
+                dailyAssignedLectorBySlot[bestSlotA.SlotId] = toId;
+                dailyCountByLector[fromId]--;
+                dailyDatesByLector[fromId].Remove(bestSlotA.Date);
+                dailyCountByLector[toId]++;
+                dailyDatesByLector[toId].Add(bestSlotA.Date);
+            }
+        }
+    }
+
     private static void RebalanceDailyWorkload(
         IReadOnlyList<MassSlot> dailySlots,
         IReadOnlyList<LectorProfile> dailyEligiblePool,
@@ -1138,6 +1423,7 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
         IReadOnlyList<MassSlot> dailySlots,
         HashSet<(int LectorId, int SlotId)> excludedPairs,
         Dictionary<(int LectorId, int SlotId), int> includeScores,
+        Dictionary<int, int> maxExcusedIncludeScoreBySlot,
         Random rng)
     {
         if (attendedLectors.Count == 0 || dailySlots.Count == 0)
@@ -1190,7 +1476,12 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
                 }
 
                 int includeScore = includeScores.TryGetValue((lector.LectorId, slot.SlotId), out int sc) ? sc : 0;
-                long cost = (-includeScore * IncludeScoreWeight) + rng.Next(MaxTieBreakWeight);
+                int excusedReserve = maxExcusedIncludeScoreBySlot.TryGetValue(slot.SlotId, out int excScore)
+                    ? Math.Max(0, excScore - includeScore)
+                    : 0;
+                long cost = (-includeScore * IncludeScoreWeight)
+                            + (excusedReserve * IncludeScoreWeight)
+                            + rng.Next(MaxTieBreakWeight);
                 AddFlowEdge(graph, lectorNode, firstSlotNode + si, capacity: 1, cost: cost);
             }
         }
@@ -1780,6 +2071,386 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
         }
 
         return $"caused by {string.Join(", ", reasons)}";
+    }
+
+    private static List<RequestFulfillmentReport> EvaluateRequestFulfillments(
+        IReadOnlyList<LectorRequest> requests,
+        Dictionary<int, LectorProfile> lectorsById,
+        IReadOnlyList<MassSlot> allSlots,
+        DateOnly cycleStart,
+        DateOnly cycleEnd,
+        Dictionary<int, int> dailyAssignedLectorBySlot,
+        Dictionary<int, List<int>> weeklyAssignedLectorsBySlot,
+        Dictionary<int, int> dailyCountByLector,
+        Dictionary<int, HashSet<DateOnly>> dailyDatesByLector,
+        Dictionary<DateOnly, HashSet<int>> assignedWeeklyLectorsByWeekend,
+        HashSet<(int LectorId, int SlotId)> specificExcludedPairs,
+        Dictionary<(int LectorId, int SlotId), int> includeScores,
+        Dictionary<int, string> weeklyUnfilledReasonBySlot,
+        MassTimePeriodMapping periodMapping)
+    {
+        var reports = new List<RequestFulfillmentReport>(requests.Count);
+
+        foreach (LectorRequest req in requests)
+        {
+            LectorProfile lector = lectorsById[req.LectorId];
+            string priorityLabel = req.Mode == RequestMode.Exclude
+                ? "—"
+                : SchedulerValueParser.FormatPriorityLabel(req.Priority, req.RawPriority);
+            string filterSummary = FormatRequestFilterSummary(req);
+
+            List<MassSlot> matchingSlots = allSlots
+                .Where(s => req.MatchesSlot(s, periodMapping))
+                .ToList();
+
+            bool IsLectorAssignedToSlot(MassSlot slot) => slot.MassType == MassType.Harian
+                ? dailyAssignedLectorBySlot.TryGetValue(slot.SlotId, out int assignedId) && assignedId == req.LectorId
+                : weeklyAssignedLectorsBySlot.TryGetValue(slot.SlotId, out List<int>? assignedList) && assignedList.Contains(req.LectorId);
+
+            if (req.Mode == RequestMode.Exclude)
+            {
+                List<MassSlot> violated = matchingSlots.Where(IsLectorAssignedToSlot).ToList();
+                string excludeReason = violated.Count == 0
+                    ? (matchingSlots.Count == 0
+                        ? $"Enforced: hard exclusion had no matching slots in {cycleStart:yyyy-MM-dd}..{cycleEnd:yyyy-MM-dd}."
+                        : $"Enforced: hard exclusion honored across {matchingSlots.Count} matching slot(s).")
+                    : $"Violation: assigned to {violated.Count} excluded slot(s).";
+
+                reports.Add(new RequestFulfillmentReport
+                {
+                    SourceRowNumber = req.SourceRowNumber,
+                    RequestId = req.RequestId,
+                    LectorId = req.LectorId,
+                    LectorName = req.LectorName,
+                    Mode = req.Mode,
+                    Priority = req.Priority,
+                    PriorityLabel = priorityLabel,
+                    RequestedDate = req.SpecificDate,
+                    RequestedTime = req.Time,
+                    FilterSummary = filterSummary,
+                    Status = violated.Count == 0
+                        ? RequestFulfillmentStatus.Fulfilled
+                        : RequestFulfillmentStatus.NotFulfilledSchedulingConstraint,
+                    MatchingSlotCount = matchingSlots.Count,
+                    FulfilledSlotCount = violated.Count == 0 ? matchingSlots.Count : 0,
+                    Reason = excludeReason
+                });
+                continue;
+            }
+
+            // Include request: verify strictly against final assignments
+            List<MassSlot> fulfilledSlots = matchingSlots
+                .Where(IsLectorAssignedToSlot)
+                .ToList();
+
+            if (fulfilledSlots.Count > 0)
+            {
+                List<string> descriptions = fulfilledSlots
+                    .Select(s => $"{s.DayNameIndonesian} {s.Date:yyyy-MM-dd} {s.Time} ({s.MassType})")
+                    .ToList();
+                string reason = fulfilledSlots.Count == 1
+                    ? $"Fulfilled: '{req.LectorName}' (priority '{priorityLabel}') assigned to {descriptions[0]}."
+                    : $"Fulfilled on {fulfilledSlots.Count} of {matchingSlots.Count} matching slot(s): {string.Join(", ", descriptions)}.";
+
+                reports.Add(new RequestFulfillmentReport
+                {
+                    SourceRowNumber = req.SourceRowNumber,
+                    RequestId = req.RequestId,
+                    LectorId = req.LectorId,
+                    LectorName = req.LectorName,
+                    Mode = req.Mode,
+                    Priority = req.Priority,
+                    PriorityLabel = priorityLabel,
+                    RequestedDate = req.SpecificDate,
+                    RequestedTime = req.Time,
+                    FilterSummary = filterSummary,
+                    Status = RequestFulfillmentStatus.Fulfilled,
+                    MatchingSlotCount = matchingSlots.Count,
+                    FulfilledSlotCount = fulfilledSlots.Count,
+                    AssignedSlotDescriptions = descriptions,
+                    Reason = reason
+                });
+                continue;
+            }
+
+            // Not fulfilled: classify exact cause
+            // 1. Hard eligibility restrictions (OnLeave / Unexcused / Excused targeting Mingguan)
+            if (lector.SedangCuti || lector.Eligibility == LectorAttendanceEligibility.OnLeave)
+            {
+                reports.Add(BuildUnfulfilledReport(
+                    req,
+                    priorityLabel,
+                    filterSummary,
+                    matchingSlots.Count,
+                    RequestFulfillmentStatus.NotFulfilledHardEligibility,
+                    $"Not fulfilled: '{req.LectorName}' is on leave (sedang_cuti = Ya; hard eligibility restriction)."));
+                continue;
+            }
+
+            if (lector.Eligibility == LectorAttendanceEligibility.Unexcused)
+            {
+                reports.Add(BuildUnfulfilledReport(
+                    req,
+                    priorityLabel,
+                    filterSummary,
+                    matchingSlots.Count,
+                    RequestFulfillmentStatus.NotFulfilledHardEligibility,
+                    $"Not fulfilled: '{req.LectorName}' has Unexcused TB attendance (0 duties allowed; hard eligibility restriction)."));
+                continue;
+            }
+
+            if (matchingSlots.Count == 0)
+            {
+                reports.Add(BuildUnfulfilledReport(
+                    req,
+                    priorityLabel,
+                    filterSummary,
+                    0,
+                    RequestFulfillmentStatus.NotFulfilledSchedulingConstraint,
+                    $"Not fulfilled: no Mass slot in the selected cycle ({cycleStart:yyyy-MM-dd} to {cycleEnd:yyyy-MM-dd}) matches {filterSummary}."));
+                continue;
+            }
+
+            if (lector.Eligibility == LectorAttendanceEligibility.Excused &&
+                matchingSlots.All(s => s.MassType == MassType.Mingguan))
+            {
+                reports.Add(BuildUnfulfilledReport(
+                    req,
+                    priorityLabel,
+                    filterSummary,
+                    matchingSlots.Count,
+                    RequestFulfillmentStatus.NotFulfilledHardEligibility,
+                    $"Not fulfilled: '{req.LectorName}' is Excused from TB monthly meeting and ineligible for Weekly Mass (max_mingguan = 0; hard eligibility restriction)."));
+                continue;
+            }
+
+            // Filter to Mass types the lector is eligible for (e.g., Daily only for Excused)
+            List<MassSlot> eligibleTypeSlots = matchingSlots
+                .Where(s => s.MassType == MassType.Harian || lector.MaxMingguan is null or > 0)
+                .ToList();
+
+            // 2. General Availability restriction
+            List<MassSlot> availabilitySlots = eligibleTypeSlots
+                .Where(s => lector.GeneralAvailability.IsAvailableForSlot(s, periodMapping))
+                .ToList();
+
+            if (availabilitySlots.Count == 0)
+            {
+                reports.Add(BuildUnfulfilledReport(
+                    req,
+                    priorityLabel,
+                    filterSummary,
+                    matchingSlots.Count,
+                    RequestFulfillmentStatus.NotFulfilledSchedulingConstraint,
+                    $"Not fulfilled: target slot(s) ({filterSummary}) are outside '{req.LectorName}'s General Availability on the 'Lectors' sheet."));
+                continue;
+            }
+
+            // 3. Hard 'exclude' restriction
+            List<MassSlot> nonExcludedSlots = availabilitySlots
+                .Where(s => !specificExcludedPairs.Contains((lector.LectorId, s.SlotId)))
+                .ToList();
+
+            if (nonExcludedSlots.Count == 0)
+            {
+                reports.Add(BuildUnfulfilledReport(
+                    req,
+                    priorityLabel,
+                    filterSummary,
+                    matchingSlots.Count,
+                    RequestFulfillmentStatus.NotFulfilledSchedulingConstraint,
+                    $"Not fulfilled: target slot(s) ({filterSummary}) are blocked by a hard 'exclude' request for '{req.LectorName}'."));
+                continue;
+            }
+
+            // 4. Evaluate whether any non-excluded slot was feasible vs blocked by a hard scheduling constraint
+            var constraintReasons = new List<string>();
+            var feasibleUnselectedSlots = new List<MassSlot>();
+
+            foreach (MassSlot slot in nonExcludedSlots)
+            {
+                if (slot.MassType == MassType.Harian)
+                {
+                    if (HasDailySpacingConflict(dailyDatesByLector[lector.LectorId], slot.Date))
+                    {
+                        constraintReasons.Add("Daily Mass consecutive-day spacing restriction (|d1 - d2| <= 1)");
+                        continue;
+                    }
+
+                    if (lector.MaxHarian.HasValue && dailyCountByLector[lector.LectorId] >= lector.MaxHarian.Value)
+                    {
+                        constraintReasons.Add($"Daily Mass cap reached (max_harian = {lector.MaxHarian.Value})");
+                        continue;
+                    }
+
+                    feasibleUnselectedSlots.Add(slot);
+                }
+                else
+                {
+                    DateOnly weekendKey = GetWeeklyMassWeekendKey(slot);
+                    if (assignedWeeklyLectorsByWeekend.TryGetValue(weekendKey, out HashSet<int>? weekendSet) &&
+                        weekendSet.Contains(lector.LectorId))
+                    {
+                        constraintReasons.Add("Weekly Mass max-1-per-week restriction (already assigned that weekend)");
+                        continue;
+                    }
+
+                    if (weeklyUnfilledReasonBySlot.ContainsKey(slot.SlotId))
+                    {
+                        constraintReasons.Add("Weekly Mass gender pairing restriction (Laki-laki + Laki-laki disallowed)");
+                        continue;
+                    }
+
+                    if (lector.Gender == LectorGender.LakiLaki &&
+                        weeklyAssignedLectorsBySlot.TryGetValue(slot.SlotId, out List<int>? assignedList) &&
+                        assignedList.Count == 2)
+                    {
+                        bool hasAssignedMale = assignedList.Any(id => lectorsById[id].Gender == LectorGender.LakiLaki);
+                        if (hasAssignedMale)
+                        {
+                            // Another Laki-laki took the single male position; check if they had >= include score or if feasible
+                            feasibleUnselectedSlots.Add(slot);
+                            continue;
+                        }
+                    }
+
+                    feasibleUnselectedSlots.Add(slot);
+                }
+            }
+
+            if (feasibleUnselectedSlots.Count == 0)
+            {
+                string distinctReasons = string.Join("; ", constraintReasons.Distinct(StringComparer.Ordinal));
+                reports.Add(BuildUnfulfilledReport(
+                    req,
+                    priorityLabel,
+                    filterSummary,
+                    matchingSlots.Count,
+                    RequestFulfillmentStatus.NotFulfilledSchedulingConstraint,
+                    $"Not fulfilled due to scheduling constraint ({distinctReasons})."));
+                continue;
+            }
+
+            // 5. Feasible slot(s) existed, but another lector was selected due to competing priorities or optimization
+            MassSlot sampleSlot = feasibleUnselectedSlots[0];
+            string occupantDescription = DescribeSlotOccupants(
+                sampleSlot,
+                lectorsById,
+                dailyAssignedLectorBySlot,
+                weeklyAssignedLectorsBySlot,
+                includeScores);
+
+            reports.Add(BuildUnfulfilledReport(
+                req,
+                priorityLabel,
+                filterSummary,
+                matchingSlots.Count,
+                RequestFulfillmentStatus.NotSelectedDueToOptimization,
+                $"Not selected despite being feasible (priority '{priorityLabel}'): {sampleSlot.DayNameIndonesian} {sampleSlot.Date:yyyy-MM-dd} {sampleSlot.Time} was assigned to {occupantDescription} due to competing priorities or optimization."));
+        }
+
+        return reports;
+    }
+
+    private static RequestFulfillmentReport BuildUnfulfilledReport(
+        LectorRequest req,
+        string priorityLabel,
+        string filterSummary,
+        int matchingSlotCount,
+        RequestFulfillmentStatus status,
+        string reason) => new()
+        {
+            SourceRowNumber = req.SourceRowNumber,
+            RequestId = req.RequestId,
+            LectorId = req.LectorId,
+            LectorName = req.LectorName,
+            Mode = req.Mode,
+            Priority = req.Priority,
+            PriorityLabel = priorityLabel,
+            RequestedDate = req.SpecificDate,
+            RequestedTime = req.Time,
+            FilterSummary = filterSummary,
+            Status = status,
+            MatchingSlotCount = matchingSlotCount,
+            FulfilledSlotCount = 0,
+            Reason = reason
+        };
+
+    private static string DescribeSlotOccupants(
+        MassSlot slot,
+        Dictionary<int, LectorProfile> lectorsById,
+        Dictionary<int, int> dailyAssignedLectorBySlot,
+        Dictionary<int, List<int>> weeklyAssignedLectorsBySlot,
+        Dictionary<(int LectorId, int SlotId), int> includeScores)
+    {
+        if (slot.MassType == MassType.Harian)
+        {
+            if (dailyAssignedLectorBySlot.TryGetValue(slot.SlotId, out int assignedId))
+            {
+                string name = lectorsById[assignedId].Name;
+                int score = includeScores.TryGetValue((assignedId, slot.SlotId), out int sc) ? sc : 0;
+                return score > 0 ? $"'{name}' (include score {score})" : $"'{name}'";
+            }
+
+            return "(unfilled)";
+        }
+
+        if (weeklyAssignedLectorsBySlot.TryGetValue(slot.SlotId, out List<int>? ids) && ids.Count > 0)
+        {
+            return string.Join(" & ", ids.Select(id =>
+            {
+                string name = lectorsById[id].Name;
+                int score = includeScores.TryGetValue((id, slot.SlotId), out int sc) ? sc : 0;
+                return score > 0 ? $"'{name}' (include score {score})" : $"'{name}'";
+            }));
+        }
+
+        return "(unfilled)";
+    }
+
+    private static string FormatRequestFilterSummary(LectorRequest req)
+    {
+        var parts = new List<string>();
+        if (req.MassType.HasValue)
+        {
+            parts.Add(req.MassType.Value.ToString().ToLowerInvariant());
+        }
+
+        if (req.SpecificDate.HasValue)
+        {
+            parts.Add(req.SpecificDate.Value.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        if (req.DayOfWeek.HasValue)
+        {
+            parts.Add(MassSlotGenerator.GetIndonesianDayName(req.DayOfWeek.Value));
+        }
+
+        if (req.TimePeriod.HasValue)
+        {
+            parts.Add(MassTimePeriodMapping.ToCanonicalToken(req.TimePeriod.Value));
+        }
+
+        if (!string.IsNullOrWhiteSpace(req.Time))
+        {
+            parts.Add(req.Time);
+        }
+
+        if (req.DateStart.HasValue || req.DateEnd.HasValue)
+        {
+            string start = req.DateStart?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) ?? "...";
+            string end = req.DateEnd?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) ?? "...";
+            parts.Add($"{start}..{end}");
+        }
+
+        if (req.WeekStart.HasValue || req.WeekEnd.HasValue)
+        {
+            string start = req.WeekStart?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "...";
+            string end = req.WeekEnd?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "...";
+            parts.Add($"W{start}..W{end}");
+        }
+
+        return parts.Count > 0 ? string.Join(", ", parts) : "all slots";
     }
 
     private static List<FlowEdge>[] CreateFlowGraph(int nodeCount)
