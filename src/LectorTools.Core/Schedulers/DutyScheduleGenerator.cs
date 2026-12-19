@@ -5,7 +5,7 @@ using LectorTools.Core.Validators;
 namespace LectorTools.Core.Schedulers;
 
 /// <summary>
-/// Deterministic automated duty scheduler enforcing:
+/// Automated duty scheduler with controlled, seed-reproducible randomization enforcing:
 /// 1. Monthly meeting eligibility, quotas, General Availability, and hard Specific 'exclude' requests.
 /// 2. Weekly Mass max 1 assignment per lector per scheduling week (liturgical weekend: Saturday Vigil + Sunday combined)
 ///    with 2 distinct lectors per Weekly Mass slot (hard gender pairing: Laki-laki + Perempuan or Perempuan + Perempuan;
@@ -14,16 +14,19 @@ namespace LectorTools.Core.Schedulers;
 ///    with Phase 1 Min-Cost Max-Flow for min_harian = 1, Phase 2 constrained-slot-first assignment with 1-step augmenting
 ///    reassignment, and integrated convex workload balancing.
 /// 4. Separate Daily and Weekly workload balance metrics and explicit warnings for any unavoidable imbalance or infeasibility.
+/// 5. Controlled randomization (Fisher-Yates shuffled traversal and bounded tie-break weights strictly below all hard/soft priorities)
+///    so equivalent candidates and Weekly Mass pairs vary across runs while remaining 100% reproducible for any given seed.
 /// </summary>
 public sealed class DutyScheduleGenerator : IScheduleGenerator
 {
     // Optimization cost hierarchy (strictly ordered to prevent priority inversions and long overflow):
-    // Priority 4 (Minimum Quotas) > Priority 5 (Include Preferences) > Priority 6 (Convex Fairness) > Cross-type same-day > Priority 7 (Deterministic tie-break)
+    // Priority 4 (Minimum Quotas) > Priority 5 (Include Preferences) > Priority 6 (Convex Fairness)
+    // > Cross-type same-day > Priority 7 (Controlled randomized tie-break strictly in [0, MaxTieBreakWeight - 1])
     private const long QuotaBonus = 1_000_000_000_000L;
     private const long IncludeScoreWeight = 10_000_000L;
     private const long FairnessStepWeight = 1_000_000L;
-    private const long SameDayCrossTypePenalty = 10_000L;
-    private const long LectorTieBreakScale = 1_000L;
+    private const long SameDayCrossTypePenalty = 50_000L;
+    private const int MaxTieBreakWeight = 500;
 
     private readonly ISchedulerInputValidator _validator;
     private readonly ILiturgicalReadingService? _liturgicalReadingService;
@@ -71,6 +74,9 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(cycleConfig);
 
+        int resolvedSeed = cycleConfig.RandomSeed ?? Random.Shared.Next();
+        var rng = new Random(resolvedSeed);
+
         ScheduleValidationResult validation = _validator.Validate(input);
         if (!validation.IsValid)
         {
@@ -78,6 +84,7 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
             {
                 SourceFilePath = input.SourceFilePath,
                 CycleConfig = cycleConfig,
+                RandomSeed = resolvedSeed,
                 ValidationErrors = validation.Errors
             };
         }
@@ -277,12 +284,18 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
         // PHASE 1A: Daily Mass Minimum Quota Fulfillment (min_harian = 1)
         // Each attended lector receives at most 1 Daily Mass here, so Daily spacing
         // (|d1 - d2| >= 2) is automatically satisfied while preventing starvation.
+        // Shuffled lector/slot orderings and bounded random tie-break weights ensure
+        // varied Daily sequences across seeds without affecting quota or include scores.
         // =========================================================================
+        List<LectorProfile> shuffledAttendedForDaily = ShuffleCopy(attendedLectors, rng);
+        List<MassSlot> shuffledDailySlots = ShuffleCopy(dailySlots, rng);
+
         List<(int LectorId, int SlotId)> phase1DailyMatches = SolveDailyPhase1Matching(
-            attendedLectors,
-            dailySlots,
+            shuffledAttendedForDaily,
+            shuffledDailySlots,
             excludedPairs,
-            includeScores);
+            includeScores,
+            rng);
 
         foreach ((int lectorId, int slotId) in phase1DailyMatches)
         {
@@ -294,10 +307,14 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
         // =========================================================================
         // PHASE 2A: Daily Mass Overflow Distribution (Hard Spacing + Convex Fairness)
         // =========================================================================
-        List<LectorProfile> dailyEligiblePool = attendedLectors
-            .Concat(excusedLectors)
-            .OrderBy(l => l.LectorId)
-            .ToList();
+        List<LectorProfile> dailyEligiblePool = ShuffleCopy(
+            attendedLectors
+                .Concat(excusedLectors)
+                .OrderBy(l => l.LectorId)
+                .ToList(),
+            rng);
+
+        Dictionary<int, int> dailySlotTieBreak = dailySlots.ToDictionary(s => s.SlotId, _ => rng.Next());
 
         List<MassSlot> remainingDailySlots = dailySlots
             .Where(s => !dailyAssignedLectorBySlot.ContainsKey(s.SlotId))
@@ -305,7 +322,7 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
 
         while (remainingDailySlots.Count > 0)
         {
-            // Pick the most-constrained remaining Daily slot first (fewest spacing-valid candidates, then SlotId)
+            // Pick the most-constrained remaining Daily slot first (fewest spacing-valid candidates, then random tie-break)
             MassSlot? nextSlot = null;
             List<LectorProfile>? nextCandidates = null;
 
@@ -317,7 +334,7 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
 
                 if (nextSlot is null ||
                     candidates.Count < nextCandidates!.Count ||
-                    (candidates.Count == nextCandidates.Count && slot.SlotId < nextSlot.SlotId))
+                    (candidates.Count == nextCandidates.Count && dailySlotTieBreak[slot.SlotId] < dailySlotTieBreak[nextSlot.SlotId]))
                 {
                     nextSlot = slot;
                     nextCandidates = candidates;
@@ -339,7 +356,8 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
                     dailyDatesByLector,
                     excludedPairs,
                     GetIncludeScore,
-                    CanAssignDailySlot);
+                    CanAssignDailySlot,
+                    rng);
 
                 if (!augmented)
                 {
@@ -359,12 +377,21 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
                 continue;
             }
 
-            LectorProfile chosen = nextCandidates
-                .OrderBy(l =>
-                    (-GetIncludeScore(l.LectorId, nextSlot!.SlotId) * IncludeScoreWeight) +
-                    (FairnessStepWeight * dailyCountByLector[l.LectorId]) +
-                    (LectorTieBreakScale * l.LectorId))
-                .First();
+            LectorProfile chosen = nextCandidates[0];
+            long chosenCost = long.MaxValue;
+            foreach (LectorProfile candidate in nextCandidates)
+            {
+                long candidateCost =
+                    (-GetIncludeScore(candidate.LectorId, nextSlot!.SlotId) * IncludeScoreWeight) +
+                    (FairnessStepWeight * dailyCountByLector[candidate.LectorId]) +
+                    rng.Next(MaxTieBreakWeight);
+
+                if (candidateCost < chosenCost)
+                {
+                    chosen = candidate;
+                    chosenCost = candidateCost;
+                }
+            }
 
             dailyAssignedLectorBySlot[nextSlot!.SlotId] = chosen.LectorId;
             dailyCountByLector[chosen.LectorId]++;
@@ -373,14 +400,15 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
 
         // Integrated bounded convex fairness pass for Daily Mass (preserves all hard constraints & include scores)
         RebalanceDailyWorkload(
-            dailySlots,
+            ShuffleCopy(dailySlots, rng),
             dailyEligiblePool,
             lectorsById,
             dailyAssignedLectorBySlot,
             dailyCountByLector,
             dailyDatesByLector,
             excludedPairs,
-            GetIncludeScore);
+            GetIncludeScore,
+            rng);
 
         // =========================================================================
         // WEEKLY MASS SOLVER: Unified Global Gender-Paired Min-Cost Max-Flow
@@ -390,14 +418,16 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
         // blank with zero partial 1-lector assignments and zero stranding), hard
         // max-1 Weekly Mass per lector per liturgical weekend, min_mingguan = 1
         // priority, include priorities, convex escalating workload fairness, and
-        // deterministic tie-breaking.
+        // controlled seed-based tie-breaking for genuine Weekly Mass pair variety.
         // =========================================================================
+        List<LectorProfile> shuffledAttendedForWeekly = ShuffleCopy(attendedLectors, rng);
         List<(int Lector1Id, int Lector2Id, int SlotId)> weeklyMatches = SolveWeeklyMinCostMaxFlow(
-            attendedLectors,
+            shuffledAttendedForWeekly,
             weeklySlots,
             excludedPairs,
             includeScores,
-            dailyDatesByLector);
+            dailyDatesByLector,
+            rng);
 
         var assignedWeeklyLectorsByWeekend = new Dictionary<DateOnly, HashSet<int>>();
         Dictionary<int, MassSlot> weeklySlotById = weeklySlots.ToDictionary(s => s.SlotId);
@@ -626,6 +656,7 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
         {
             SourceFilePath = input.SourceFilePath,
             CycleConfig = cycleConfig,
+            RandomSeed = resolvedSeed,
             CycleStartDate = cycleStart,
             CycleEndDate = cycleEnd,
             ValidationErrors = [],
@@ -647,6 +678,18 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
         };
     }
 
+    private static List<T> ShuffleCopy<T>(IReadOnlyList<T> source, Random rng)
+    {
+        var copy = new List<T>(source);
+        for (int i = copy.Count - 1; i > 0; i--)
+        {
+            int j = rng.Next(i + 1);
+            (copy[i], copy[j]) = (copy[j], copy[i]);
+        }
+
+        return copy;
+    }
+
     private static bool TryAugmentDailySlot(
         MassSlot targetSlot,
         IReadOnlyList<LectorProfile> dailyEligiblePool,
@@ -657,13 +700,18 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
         Dictionary<int, HashSet<DateOnly>> dailyDatesByLector,
         HashSet<(int LectorId, int SlotId)> excludedPairs,
         Func<int, int, int> getIncludeScore,
-        Func<LectorProfile, MassSlot, bool> canAssignDailySlot)
+        Func<LectorProfile, MassSlot, bool> canAssignDailySlot,
+        Random rng)
     {
         MassSlot? bestOtherSlot = null;
         LectorProfile? bestReplacement = null;
         long bestCost = long.MaxValue;
 
-        foreach (KeyValuePair<int, int> assigned in dailyAssignedLectorBySlot.OrderBy(kv => kv.Key))
+        List<KeyValuePair<int, int>> assignedEntries = ShuffleCopy(
+            dailyAssignedLectorBySlot.OrderBy(kv => kv.Key).ToList(),
+            rng);
+
+        foreach (KeyValuePair<int, int> assigned in assignedEntries)
         {
             MassSlot otherSlot = dailySlotById[assigned.Key];
             int movedLectorId = assigned.Value;
@@ -709,8 +757,7 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
                 long candidateCost =
                     (-totalScoreDelta * IncludeScoreWeight) +
                     (FairnessStepWeight * dailyCountByLector[replacement.LectorId]) +
-                    (LectorTieBreakScale * replacement.LectorId) +
-                    otherSlot.SlotId;
+                    rng.Next(MaxTieBreakWeight);
 
                 if (bestOtherSlot is null || candidateCost < bestCost)
                 {
@@ -745,7 +792,8 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
         Dictionary<int, int> dailyCountByLector,
         Dictionary<int, HashSet<DateOnly>> dailyDatesByLector,
         HashSet<(int LectorId, int SlotId)> excludedPairs,
-        Func<int, int, int> getIncludeScore)
+        Func<int, int, int> getIncludeScore,
+        Random rng)
     {
         // Strictly convex descent: each accepted transfer reduces Sum(count^2) by at least 2,
         // guarantees termination, preserves all hard constraints (eligibility, exclusions, caps,
@@ -757,6 +805,7 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
             int bestToId = 0;
             int bestCountGap = 0;
             int bestScoreDelta = int.MinValue;
+            int bestTieBreak = int.MaxValue;
 
             foreach (MassSlot slot in dailySlots)
             {
@@ -806,12 +855,12 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
                         continue;
                     }
 
+                    int candidateTieBreak = rng.Next();
                     bool isBetter =
                         bestSlot is null ||
                         gap > bestCountGap ||
                         (gap == bestCountGap && scoreDelta > bestScoreDelta) ||
-                        (gap == bestCountGap && scoreDelta == bestScoreDelta && slot.SlotId < bestSlot.SlotId) ||
-                        (gap == bestCountGap && scoreDelta == bestScoreDelta && slot.SlotId == bestSlot.SlotId && toId < bestToId);
+                        (gap == bestCountGap && scoreDelta == bestScoreDelta && candidateTieBreak < bestTieBreak);
 
                     if (isBetter)
                     {
@@ -820,6 +869,7 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
                         bestToId = toId;
                         bestCountGap = gap;
                         bestScoreDelta = scoreDelta;
+                        bestTieBreak = candidateTieBreak;
                     }
                 }
             }
@@ -845,7 +895,8 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
         IReadOnlyList<LectorProfile> attendedLectors,
         IReadOnlyList<MassSlot> dailySlots,
         HashSet<(int LectorId, int SlotId)> excludedPairs,
-        Dictionary<(int LectorId, int SlotId), int> includeScores)
+        Dictionary<(int LectorId, int SlotId), int> includeScores,
+        Random rng)
     {
         if (attendedLectors.Count == 0 || dailySlots.Count == 0)
         {
@@ -881,7 +932,7 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
                 }
 
                 int includeScore = includeScores.TryGetValue((lector.LectorId, slot.SlotId), out int sc) ? sc : 0;
-                long cost = (-includeScore * IncludeScoreWeight) + (li * LectorTieBreakScale) + si;
+                long cost = (-includeScore * IncludeScoreWeight) + rng.Next(MaxTieBreakWeight);
                 AddFlowEdge(graph, lectorNode, firstSlotNode + si, capacity: 1, cost: cost);
             }
         }
@@ -930,14 +981,15 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
     /// - At most 1 Weekly Mass assignment per lector per liturgical weekend (Saturday Vigil + Sunday combined)
     /// - Globally maximum number of valid Weekly Mass pairs and maximum min_mingguan = 1 fulfillment
     /// - Convex escalating marginal cost per additional Weekly duty across all lectors (even workload distribution)
-    /// - Deterministic tie-breaking by LectorId and chronological SlotId.
+    /// - Controlled seed-based tie-breaking strictly below all priority/fairness weights for genuine Weekly pair variety.
     /// </summary>
     private static List<(int Lector1Id, int Lector2Id, int SlotId)> SolveWeeklyMinCostMaxFlow(
         IReadOnlyList<LectorProfile> attendedLectors,
         IReadOnlyList<MassSlot> weeklySlots,
         HashSet<(int LectorId, int SlotId)> excludedPairs,
         Dictionary<(int LectorId, int SlotId), int> includeScores,
-        Dictionary<int, HashSet<DateOnly>> dailyDatesByLector)
+        Dictionary<int, HashSet<DateOnly>> dailyDatesByLector,
+        Random rng)
     {
         if (attendedLectors.Count < 2 || weeklySlots.Count == 0)
         {
@@ -956,16 +1008,17 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
             .GroupBy(GetWeeklyMassWeekendKey)
             .OrderBy(g => g.Key))
         {
-            List<MassSlot> weekendSlots = weekendGroup
-                .OrderBy(s => s.SlotId)
-                .ToList();
+            List<MassSlot> weekendSlots = ShuffleCopy(
+                weekendGroup.OrderBy(s => s.SlotId).ToList(),
+                rng);
 
             List<MassSlot> selectedForWeekend = SelectMaxFeasibleWeekendSlots(
                 attendedLectors,
                 weekendSlots,
                 excludedPairs,
                 includeScores,
-                dailyDatesByLector);
+                dailyDatesByLector,
+                rng);
 
             activeSlots.AddRange(selectedForWeekend);
         }
@@ -976,6 +1029,7 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
         }
 
         activeSlots.Sort((a, b) => a.SlotId.CompareTo(b.SlotId));
+        activeSlots = ShuffleCopy(activeSlots, rng);
 
         // Stage 2: Unified global multi-week MCMF over activeSlots.
         // Because every weekend's subset is guaranteed feasible and weekends are feasibility-independent,
@@ -1038,7 +1092,7 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
 
                 int includeScore = includeScores.TryGetValue((lector.LectorId, slot.SlotId), out int sc) ? sc : 0;
                 long sameDayPenalty = dailyDates.Contains(slot.Date) ? SameDayCrossTypePenalty : 0L;
-                long cost = (-includeScore * IncludeScoreWeight) + sameDayPenalty + (li * LectorTieBreakScale) + si;
+                long cost = (-includeScore * IncludeScoreWeight) + sameDayPenalty + rng.Next(MaxTieBreakWeight);
 
                 int targetNode = isMale ? firstSlotMaleGateNode + si : firstSlotNode + si;
                 AddFlowEdge(graph, lwNode, targetNode, capacity: 1, cost: cost);
@@ -1107,7 +1161,8 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
         List<MassSlot> weekendSlots,
         HashSet<(int LectorId, int SlotId)> excludedPairs,
         Dictionary<(int LectorId, int SlotId), int> includeScores,
-        Dictionary<int, HashSet<DateOnly>> dailyDatesByLector)
+        Dictionary<int, HashSet<DateOnly>> dailyDatesByLector,
+        Random rng)
     {
         // Prune slots that cannot even be filled individually (need >= 1 Perempuan and >= 2 total eligible lectors)
         var candidateSlots = new List<MassSlot>(weekendSlots.Count);
@@ -1147,12 +1202,13 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
             excludedPairs,
             includeScores,
             dailyDatesByLector,
+            rng,
             out _))
         {
             return candidateSlots;
         }
 
-        // Conflict path: find maximum-cardinality feasible subset (tie-broken by min single-weekend cost, then SlotId)
+        // Conflict path: find maximum-cardinality feasible subset (tie-broken by min single-weekend cost + random tie-break)
         int weekendEligibleFemales = attendedLectors.Count(l =>
             l.Gender == LectorGender.Perempuan &&
             candidateSlots.Any(s => !excludedPairs.Contains((l.LectorId, s.SlotId))));
@@ -1179,6 +1235,7 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
                         excludedPairs,
                         includeScores,
                         dailyDatesByLector,
+                        rng,
                         out long cost) &&
                         (bestSubset is null || cost < bestCost))
                     {
@@ -1215,6 +1272,7 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
         HashSet<(int LectorId, int SlotId)> excludedPairs,
         Dictionary<(int LectorId, int SlotId), int> includeScores,
         Dictionary<int, HashSet<DateOnly>> dailyDatesByLector,
+        Random rng,
         out long totalCost)
     {
         int lectorCount = attendedLectors.Count;
@@ -1248,7 +1306,7 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
 
                 int includeScore = includeScores.TryGetValue((lector.LectorId, slot.SlotId), out int sc) ? sc : 0;
                 long sameDayPenalty = dailyDates.Contains(slot.Date) ? SameDayCrossTypePenalty : 0L;
-                long cost = (-includeScore * IncludeScoreWeight) + sameDayPenalty + (li * LectorTieBreakScale) + slot.SlotId;
+                long cost = (-includeScore * IncludeScoreWeight) + sameDayPenalty + rng.Next(MaxTieBreakWeight);
 
                 int targetNode = isMale ? firstSlotMaleGateNode + si : firstSlotNode + si;
                 AddFlowEdge(graph, lectorNode, targetNode, capacity: 1, cost: cost);
