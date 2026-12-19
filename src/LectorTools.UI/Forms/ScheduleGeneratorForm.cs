@@ -698,7 +698,8 @@ internal sealed class ScheduleGeneratorForm : Form
                 s.Eligibility == LectorAttendanceEligibility.Attended && !s.MeetsMinimumQuotas);
             var balanceDetails = new List<string>
             {
-                $"Workload Balance (eligible lectors): {dailyRangeText}  |  {weeklyRangeText}"
+                $"Workload Balance (eligible lectors): {dailyRangeText}  |  {weeklyRangeText}",
+                $"Seed: {result.RandomSeed.ToString(CultureInfo.InvariantCulture)}"
             };
             if (unmetQuotaCount > 0)
             {
@@ -949,16 +950,16 @@ internal sealed class ScheduleGeneratorForm : Form
 
             if (result.Warnings.Count > 0)
             {
-                _statusMetricLabel.Text = $"Generated ({result.Warnings.Count} Warning(s))";
+                _statusMetricLabel.Text = $"Generated ({result.Warnings.Count} Warning(s) • Seed {result.RandomSeed.ToString(CultureInfo.InvariantCulture)})";
                 _statusMetricLabel.ForeColor = WarningTextColor;
                 _bannerPanel.BackColor = WarningRowTint;
                 _bannerLabel.ForeColor = WarningTextColor;
-                _bannerLabel.Text = $"Schedule generated with {result.Warnings.Count} feasibility/coverage warning(s). Review the 'Validation & Warnings' tab before exporting.";
+                _bannerLabel.Text = $"Schedule generated with {result.Warnings.Count} feasibility/coverage warning(s) (Seed {result.RandomSeed.ToString(CultureInfo.InvariantCulture)}). Review the 'Validation & Warnings' tab before exporting.";
                 _bannerPanel.Visible = true;
             }
             else
             {
-                _statusMetricLabel.Text = "Valid & Complete";
+                _statusMetricLabel.Text = $"Valid & Complete (Seed {result.RandomSeed.ToString(CultureInfo.InvariantCulture)})";
                 _statusMetricLabel.ForeColor = SuccessTextColor;
                 _bannerPanel.Visible = false;
             }
@@ -966,7 +967,7 @@ internal sealed class ScheduleGeneratorForm : Form
             _tabControl.SelectedTab = _dailyTab;
             _exportButton.Enabled = true;
             _statusLabel.Text =
-                $"Generated schedule for {result.CycleStartDate:yyyy-MM-dd} to {result.CycleEndDate:yyyy-MM-dd} ({result.DailyAssignments.Count} Daily, {result.WeeklyAssignments.Count} Weekly slots).";
+                $"Generated schedule for {result.CycleStartDate:yyyy-MM-dd} to {result.CycleEndDate:yyyy-MM-dd} ({result.DailyAssignments.Count} Daily, {result.WeeklyAssignments.Count} Weekly slots)  •  Seed: {result.RandomSeed.ToString(CultureInfo.InvariantCulture)}";
         }
         finally
         {
