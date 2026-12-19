@@ -26,6 +26,7 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
     private const long IncludeScoreWeight = 10_000_000L;
     private const long FairnessStepWeight = 1_000_000L;
     private const long SameDayCrossTypePenalty = 50_000L;
+    private const long Phase1DailyDaySpreadPenalty = 2_000L;
     private const int MaxTieBreakWeight = 500;
 
     private readonly ISchedulerInputValidator _validator;
@@ -320,9 +321,11 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
             .Where(s => !dailyAssignedLectorBySlot.ContainsKey(s.SlotId))
             .ToList();
 
+        var unfilledDailySlots = new List<MassSlot>();
+
         while (remainingDailySlots.Count > 0)
         {
-            // Pick the most-constrained remaining Daily slot first (fewest spacing-valid candidates, then random tie-break)
+            // Pick the most-constrained remaining Daily slot first (fewest spacing-valid candidates, then Date, then random tie-break)
             MassSlot? nextSlot = null;
             List<LectorProfile>? nextCandidates = null;
 
@@ -334,7 +337,9 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
 
                 if (nextSlot is null ||
                     candidates.Count < nextCandidates!.Count ||
-                    (candidates.Count == nextCandidates.Count && dailySlotTieBreak[slot.SlotId] < dailySlotTieBreak[nextSlot.SlotId]))
+                    (candidates.Count == nextCandidates.Count &&
+                     (slot.Date < nextSlot.Date ||
+                      (slot.Date == nextSlot.Date && dailySlotTieBreak[slot.SlotId] < dailySlotTieBreak[nextSlot.SlotId]))))
                 {
                     nextSlot = slot;
                     nextCandidates = candidates;
@@ -345,7 +350,7 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
 
             if (nextCandidates!.Count == 0)
             {
-                // Attempt a 1-step spacing-valid augmenting reassignment before leaving the slot unfilled
+                // Attempt a 1-step spacing-valid augmenting reassignment before deferring the slot
                 bool augmented = TryAugmentDailySlot(
                     nextSlot!,
                     dailyEligiblePool,
@@ -361,17 +366,7 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
 
                 if (!augmented)
                 {
-                    bool anyIgnoringSpacing = dailyEligiblePool.Any(l =>
-                        !excludedPairs.Contains((l.LectorId, nextSlot!.SlotId)) &&
-                        (!l.MaxHarian.HasValue || dailyCountByLector[l.LectorId] < l.MaxHarian.Value));
-
-                    string reason = anyIgnoringSpacing
-                        ? "all otherwise-eligible lectors are already assigned on the same or an adjacent calendar day (Daily Mass consecutive-day spacing rule)"
-                        : "no eligible lector is available within exclusions and attendance caps";
-
-                    warnings.Add(new ScheduleWarning(
-                        ScheduleWarningCategory.UnfilledSlot,
-                        $"Daily Mass slot {nextSlot!.DayNameIndonesian} {nextSlot.Date:yyyy-MM-dd} {nextSlot.Time} (Week {nextSlot.Week}) could not be filled ({reason}) and was left blank."));
+                    unfilledDailySlots.Add(nextSlot!);
                 }
 
                 continue;
@@ -396,6 +391,80 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
             dailyAssignedLectorBySlot[nextSlot!.SlotId] = chosen.LectorId;
             dailyCountByLector[chosen.LectorId]++;
             dailyDatesByLector[chosen.LectorId].Add(nextSlot.Date);
+        }
+
+        // Post-pass repair for any unfilled Daily slots: try 1-step augmentation or 1-lector spacing slide
+        // (e.g., shifting a lector from {Tue, Fri} -> {Tue, Thu, Sat}) so randomization never causes unnecessary unfilled slots.
+        if (unfilledDailySlots.Count > 0)
+        {
+            bool repairedAny;
+            do
+            {
+                repairedAny = false;
+                for (int i = 0; i < unfilledDailySlots.Count; i++)
+                {
+                    MassSlot targetSlot = unfilledDailySlots[i];
+                    if (dailyAssignedLectorBySlot.ContainsKey(targetSlot.SlotId))
+                    {
+                        unfilledDailySlots.RemoveAt(i);
+                        i--;
+                        continue;
+                    }
+
+                    bool filled =
+                        TryAugmentDailySlot(
+                            targetSlot,
+                            dailyEligiblePool,
+                            lectorsById,
+                            dailySlotById,
+                            dailyAssignedLectorBySlot,
+                            dailyCountByLector,
+                            dailyDatesByLector,
+                            excludedPairs,
+                            GetIncludeScore,
+                            CanAssignDailySlot,
+                            rng) ||
+                        TrySlideRepairDailySlot(
+                            targetSlot,
+                            unfilledDailySlots,
+                            dailyEligiblePool,
+                            dailySlotById,
+                            dailyAssignedLectorBySlot,
+                            dailyCountByLector,
+                            dailyDatesByLector,
+                            excludedPairs,
+                            GetIncludeScore,
+                            rng);
+
+                    if (filled)
+                    {
+                        unfilledDailySlots.RemoveAll(s => dailyAssignedLectorBySlot.ContainsKey(s.SlotId));
+                        repairedAny = true;
+                        break;
+                    }
+                }
+            }
+            while (repairedAny && unfilledDailySlots.Count > 0);
+
+            foreach (MassSlot unfilled in unfilledDailySlots.OrderBy(s => s.SlotId))
+            {
+                if (dailyAssignedLectorBySlot.ContainsKey(unfilled.SlotId))
+                {
+                    continue;
+                }
+
+                bool anyIgnoringSpacing = dailyEligiblePool.Any(l =>
+                    !excludedPairs.Contains((l.LectorId, unfilled.SlotId)) &&
+                    (!l.MaxHarian.HasValue || dailyCountByLector[l.LectorId] < l.MaxHarian.Value));
+
+                string reason = anyIgnoringSpacing
+                    ? "all otherwise-eligible lectors are already assigned on the same or an adjacent calendar day (Daily Mass consecutive-day spacing rule)"
+                    : "no eligible lector is available within exclusions and attendance caps";
+
+                warnings.Add(new ScheduleWarning(
+                    ScheduleWarningCategory.UnfilledSlot,
+                    $"Daily Mass slot {unfilled.DayNameIndonesian} {unfilled.Date:yyyy-MM-dd} {unfilled.Time} (Week {unfilled.Week}) could not be filled ({reason}) and was left blank."));
+            }
         }
 
         // Integrated bounded convex fairness pass for Daily Mass (preserves all hard constraints & include scores)
@@ -784,6 +853,179 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
         return true;
     }
 
+    /// <summary>
+    /// Attempts an exact per-week spacing-valid repack for a single lector: if a lector currently holds k Daily slots
+    /// in <paramref name="targetSlot"/>'s week, checks whether replacing those k slots with k + 1 currently unfilled
+    /// slots in that week (including <paramref name="targetSlot"/>) is spacing-valid, exclusion-valid, and does not
+    /// reduce summed include preference scores (net +1 filled Daily slot). Only runs when unfilled Daily slots exist.
+    /// </summary>
+    private static bool TrySlideRepairDailySlot(
+        MassSlot targetSlot,
+        List<MassSlot> unfilledDailySlots,
+        IReadOnlyList<LectorProfile> dailyEligiblePool,
+        Dictionary<int, MassSlot> dailySlotById,
+        Dictionary<int, int> dailyAssignedLectorBySlot,
+        Dictionary<int, int> dailyCountByLector,
+        Dictionary<int, HashSet<DateOnly>> dailyDatesByLector,
+        HashSet<(int LectorId, int SlotId)> excludedPairs,
+        Func<int, int, int> getIncludeScore,
+        Random rng)
+    {
+        LectorProfile? bestLector = null;
+        List<MassSlot>? bestOldSlots = null;
+        List<MassSlot>? bestNewSlots = null;
+        long bestCost = long.MaxValue;
+
+        foreach (LectorProfile lector in dailyEligiblePool)
+        {
+            if (excludedPairs.Contains((lector.LectorId, targetSlot.SlotId)) ||
+                (lector.MaxHarian.HasValue && dailyCountByLector[lector.LectorId] >= lector.MaxHarian.Value))
+            {
+                continue;
+            }
+
+            List<MassSlot> oldWeekSlots = dailyAssignedLectorBySlot
+                .Where(kv => kv.Value == lector.LectorId)
+                .Select(kv => dailySlotById[kv.Key])
+                .Where(s => s.Week == targetSlot.Week)
+                .OrderBy(s => s.SlotId)
+                .ToList();
+
+            if (oldWeekSlots.Count == 0)
+            {
+                continue;
+            }
+
+            var oldWeekDates = new HashSet<DateOnly>(oldWeekSlots.Select(s => s.Date));
+            var otherWeekDates = new List<DateOnly>();
+            foreach (DateOnly d in dailyDatesByLector[lector.LectorId])
+            {
+                if (!oldWeekDates.Contains(d))
+                {
+                    otherWeekDates.Add(d);
+                }
+            }
+
+            if (HasDailySpacingConflict(otherWeekDates, targetSlot.Date))
+            {
+                continue;
+            }
+
+            // Collect candidate slots in this week that are either currently unfilled or currently held by this lector
+            var candidateByDate = new Dictionary<DateOnly, (MassSlot Slot, int Score, int Tie)>();
+            candidateByDate[targetSlot.Date] = (targetSlot, getIncludeScore(lector.LectorId, targetSlot.SlotId), rng.Next(MaxTieBreakWeight));
+
+            IEnumerable<MassSlot> weekPool = unfilledDailySlots
+                .Where(s => s.Week == targetSlot.Week && s.SlotId != targetSlot.SlotId && !dailyAssignedLectorBySlot.ContainsKey(s.SlotId))
+                .Concat(oldWeekSlots);
+
+            foreach (MassSlot slot in weekPool)
+            {
+                if (slot.Date == targetSlot.Date ||
+                    excludedPairs.Contains((lector.LectorId, slot.SlotId)) ||
+                    Math.Abs(slot.Date.DayNumber - targetSlot.Date.DayNumber) <= 1 ||
+                    HasDailySpacingConflict(otherWeekDates, slot.Date))
+                {
+                    continue;
+                }
+
+                int score = getIncludeScore(lector.LectorId, slot.SlotId);
+                int tie = rng.Next(MaxTieBreakWeight);
+                if (!candidateByDate.TryGetValue(slot.Date, out (MassSlot Slot, int Score, int Tie) existing) ||
+                    score > existing.Score ||
+                    (score == existing.Score && tie < existing.Tie))
+                {
+                    candidateByDate[slot.Date] = (slot, score, tie);
+                }
+            }
+
+            int neededCount = oldWeekSlots.Count + 1;
+            if (candidateByDate.Count < neededCount)
+            {
+                continue;
+            }
+
+            List<(DateOnly Date, MassSlot Slot, int Score, int Tie)> otherCandidates = candidateByDate
+                .Where(kv => kv.Key != targetSlot.Date)
+                .OrderBy(kv => kv.Key)
+                .Select(kv => (kv.Key, kv.Value.Slot, kv.Value.Score, kv.Value.Tie))
+                .ToList();
+
+            int oldScoreSum = oldWeekSlots.Sum(s => getIncludeScore(lector.LectorId, s.SlotId));
+            int targetScore = getIncludeScore(lector.LectorId, targetSlot.SlotId);
+            int additionalNeeded = neededCount - 1;
+            var picked = new List<MassSlot>(additionalNeeded);
+
+            void SearchWeekPack(int startIdx, DateOnly? lastPickedDate, int pickedScoreSum)
+            {
+                if (picked.Count == additionalNeeded)
+                {
+                    int scoreDelta = (targetScore + pickedScoreSum) - oldScoreSum;
+                    if (scoreDelta < 0)
+                    {
+                        return;
+                    }
+
+                    long candidateCost =
+                        (-scoreDelta * IncludeScoreWeight) +
+                        (FairnessStepWeight * dailyCountByLector[lector.LectorId]) +
+                        rng.Next(MaxTieBreakWeight);
+
+                    if (bestLector is null || candidateCost < bestCost)
+                    {
+                        bestLector = lector;
+                        bestOldSlots = oldWeekSlots;
+                        bestNewSlots = [targetSlot, .. picked];
+                        bestCost = candidateCost;
+                    }
+
+                    return;
+                }
+
+                int remainingToPick = additionalNeeded - picked.Count;
+                for (int i = startIdx; i <= otherCandidates.Count - remainingToPick; i++)
+                {
+                    (DateOnly date, MassSlot slot, int score, _) = otherCandidates[i];
+                    if (lastPickedDate.HasValue && Math.Abs(date.DayNumber - lastPickedDate.Value.DayNumber) <= 1)
+                    {
+                        continue;
+                    }
+
+                    picked.Add(slot);
+                    SearchWeekPack(i + 1, date, pickedScoreSum + score);
+                    picked.RemoveAt(picked.Count - 1);
+                }
+            }
+
+            SearchWeekPack(0, null, 0);
+        }
+
+        if (bestLector is null || bestOldSlots is null || bestNewSlots is null)
+        {
+            return false;
+        }
+
+        var newSlotIds = new HashSet<int>(bestNewSlots.Select(s => s.SlotId));
+        foreach (MassSlot oldSlot in bestOldSlots)
+        {
+            dailyAssignedLectorBySlot.Remove(oldSlot.SlotId);
+            dailyDatesByLector[bestLector.LectorId].Remove(oldSlot.Date);
+            if (!newSlotIds.Contains(oldSlot.SlotId))
+            {
+                unfilledDailySlots.Add(oldSlot);
+            }
+        }
+
+        foreach (MassSlot newSlot in bestNewSlots)
+        {
+            dailyAssignedLectorBySlot[newSlot.SlotId] = bestLector.LectorId;
+            dailyDatesByLector[bestLector.LectorId].Add(newSlot.Date);
+        }
+
+        dailyCountByLector[bestLector.LectorId]++;
+        return true;
+    }
+
     private static void RebalanceDailyWorkload(
         IReadOnlyList<MassSlot> dailySlots,
         IReadOnlyList<LectorProfile> dailyEligiblePool,
@@ -905,10 +1147,26 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
 
         int lectorCount = attendedLectors.Count;
         int slotCount = dailySlots.Count;
+        List<DateOnly> distinctDates = dailySlots
+            .Select(s => s.Date)
+            .Distinct()
+            .OrderBy(d => d)
+            .ToList();
+        Dictionary<DateOnly, int> dateIndexByDate = distinctDates
+            .Select((d, idx) => (d, idx))
+            .ToDictionary(x => x.d, x => x.idx);
+        int[] slotCountByDateIdx = new int[distinctDates.Count];
+        foreach (MassSlot slot in dailySlots)
+        {
+            slotCountByDateIdx[dateIndexByDate[slot.Date]]++;
+        }
+
+        int dateCount = distinctDates.Count;
         int source = 0;
         int firstLectorNode = 1;
         int firstSlotNode = firstLectorNode + lectorCount;
-        int sink = firstSlotNode + slotCount;
+        int firstDateNode = firstSlotNode + slotCount;
+        int sink = firstDateNode + dateCount;
         int nodeCount = sink + 1;
 
         List<FlowEdge>[] graph = CreateFlowGraph(nodeCount);
@@ -939,7 +1197,18 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
 
         for (int si = 0; si < slotCount; si++)
         {
-            AddFlowEdge(graph, firstSlotNode + si, sink, capacity: 1, cost: 0);
+            int di = dateIndexByDate[dailySlots[si].Date];
+            AddFlowEdge(graph, firstSlotNode + si, firstDateNode + di, capacity: 1, cost: 0);
+        }
+
+        for (int di = 0; di < dateCount; di++)
+        {
+            // Convex day-spread penalty prevents piling multiple Phase 1A lectors onto the same day
+            // when other days are empty, avoiding artificial Daily consecutive-day spacing stranding.
+            for (int k = 0; k < slotCountByDateIdx[di]; k++)
+            {
+                AddFlowEdge(graph, firstDateNode + di, sink, capacity: 1, cost: k * Phase1DailyDaySpreadPenalty);
+            }
         }
 
         RunMinCostMaxFlow(graph, source, sink);
@@ -950,7 +1219,7 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
             int lectorNode = firstLectorNode + li;
             foreach (FlowEdge edge in graph[lectorNode])
             {
-                if (edge.To >= firstSlotNode && edge.To < sink && edge.Capacity == 0)
+                if (edge.To >= firstSlotNode && edge.To < firstDateNode && edge.Capacity == 0)
                 {
                     int si = edge.To - firstSlotNode;
                     matches.Add((attendedLectors[li].LectorId, dailySlots[si].SlotId));
