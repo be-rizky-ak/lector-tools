@@ -16,14 +16,30 @@ public sealed class SchedulerTests
         string? attended,
         string? excused,
         string? id = null,
-        string? gender = null) => new()
+        string? gender = null,
+        string? sedangCuti = null,
+        string? harianPagi = null,
+        string? harianSore = null,
+        string? harianKapanSaja = null,
+        string? mingguanPagi = null,
+        string? mingguanSore = null,
+        string? mingguanKapanSaja = null,
+        string? hasSpecific = null) => new()
     {
         SourceRowNumber = row,
         LectorId = id,
         Name = name,
         Gender = gender ?? (row % 2 == 0 ? "Laki-laki" : "Perempuan"),
         AttendedMonthlyMeeting = attended,
-        ExcusedMonthlyMeeting = excused
+        ExcusedMonthlyMeeting = excused,
+        SedangCuti = sedangCuti,
+        HarianPagi = harianPagi,
+        HarianSore = harianSore,
+        HarianKapanSaja = harianKapanSaja,
+        MingguanPagi = mingguanPagi,
+        MingguanSore = mingguanSore,
+        MingguanKapanSaja = mingguanKapanSaja,
+        HasSpecificRequest = hasSpecific
     };
 
     private static RawRequestInputRow Request(
@@ -3349,5 +3365,359 @@ public sealed class SchedulerTests
             Assert.True(result.FilledDailySlots == 12, diag);
             Assert.Equal(4, result.FilledWeeklyPositions);
         }
+    }
+
+    // =========================================================================
+    // High-Priority Specific Request Matching, Scheduling & Fulfillment Tests
+    // =========================================================================
+
+    [Fact]
+    public void HighPriorityInclude_LuciReproductionCase_AttendedAndExcused_AlwaysAssignedAcross20Seeds()
+    {
+        // Exact reproduction case:
+        // Lector: Luci | Mode: include | Mass Type: harian | Period: pagi | Time: 05:30 | Specific Date: 2027-01-07 | Priority: high
+        foreach (bool luciIsExcused in new[] { false, true })
+        {
+            var lectorRows = new List<RawLectorInputRow>
+            {
+                Lector(2, "Luci", attended: luciIsExcused ? "Tidak" : "Ya", excused: luciIsExcused ? "Ya" : "Tidak", gender: "Perempuan", hasSpecific: "Ya"),
+                Lector(3, "Maura", "Ya", "Tidak", gender: "Perempuan")
+            };
+
+            for (int i = 1; i <= 14; i++)
+            {
+                lectorRows.Add(Lector(
+                    3 + i,
+                    $"Lektor{i:D2}",
+                    "Ya",
+                    "Tidak",
+                    gender: i % 2 == 0 ? "Laki-laki" : "Perempuan"));
+            }
+
+            var requestRows = new List<RawRequestInputRow>
+            {
+                new()
+                {
+                    SourceRowNumber = 2,
+                    LectorName = "Luci",
+                    RequestMode = "include",
+                    MassType = "harian",
+                    TimePeriod = "pagi",
+                    Time = "05:30",
+                    SpecificDate = "2027-01-07",
+                    Priority = "high"
+                }
+            };
+
+            // For Attended Luci, also add a second high-priority Daily request on 2027-01-14 to verify
+            // Phase 1A + Phase 2A + post-pass optimization honors BOTH without Maura stealing 2027-01-07.
+            if (!luciIsExcused)
+            {
+                requestRows.Add(new RawRequestInputRow
+                {
+                    SourceRowNumber = 202,
+                    LectorName = "Luci",
+                    RequestMode = "include",
+                    MassType = "harian",
+                    TimePeriod = "pagi",
+                    Time = "05:30",
+                    SpecificDate = "2027-01-14",
+                    Priority = "high"
+                });
+            }
+
+            var batch = new ScheduleInputBatch
+            {
+                HasGeneralAvailabilityColumns = false,
+                HasSpecificRequestFlagColumn = true,
+                RequestsSheetDisplayName = "Specific Requests",
+                LectorRows = lectorRows,
+                RequestRows = requestRows
+            };
+
+            for (int seed = 1; seed <= 20; seed++)
+            {
+                ScheduleGenerationResult result = _generator.Generate(
+                    batch,
+                    ScheduleCycleConfig.ForCalendarMonth(2027, 1, randomSeed: seed));
+
+                Assert.True(result.IsValid, string.Join("; ", result.ValidationErrors.Select(e => e.FormattedMessage)));
+
+                DailyScheduleAssignment targetSlot = result.DailyAssignments.Single(a =>
+                    a.Slot.Date == new DateOnly(2027, 1, 7) && a.Slot.Time == "05:30");
+
+                Assert.True(
+                    targetSlot.LectorName == "Luci",
+                    $"Expected Luci (Excused={luciIsExcused}) on 2027-01-07 05:30 (seed={seed}), but got '{targetSlot.LectorName}'.");
+
+                RequestFulfillmentReport report = result.RequestFulfillments.Single(r =>
+                    r.LectorName == "Luci" && r.RequestedDate == new DateOnly(2027, 1, 7));
+                Assert.Equal(RequestFulfillmentStatus.Fulfilled, report.Status);
+                Assert.True(report.IsFulfilled);
+                Assert.Equal("high", report.PriorityLabel);
+                Assert.Equal("05:30", report.RequestedTime);
+                Assert.Equal(1, report.MatchingSlotCount);
+                Assert.Equal(1, report.FulfilledSlotCount);
+                Assert.Contains("2027-01-07 05:30", report.Reason, StringComparison.Ordinal);
+
+                if (luciIsExcused)
+                {
+                    // Excused hard cap max_harian = 1 and max_mingguan = 0 must still be strictly enforced
+                    LectorDutySummary luciSummary = result.LectorSummaries.Single(s => s.LectorName == "Luci");
+                    Assert.Equal(1, luciSummary.DailyDuties);
+                    Assert.Equal(0, luciSummary.WeeklyDuties);
+                }
+                else
+                {
+                    DailyScheduleAssignment secondSlot = result.DailyAssignments.Single(a =>
+                        a.Slot.Date == new DateOnly(2027, 1, 14) && a.Slot.Time == "05:30");
+                    Assert.Equal("Luci", secondSlot.LectorName);
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public void PriorityLevels_LowNormalMediumHigh_OrderedPrecedenceAndCompetingOptimizationReport()
+    {
+        var lectorRows = new List<RawLectorInputRow>
+        {
+            Lector(2, "HighLector", "Ya", "Tidak", gender: "Perempuan", hasSpecific: "Ya"),
+            Lector(3, "MediumLector", "Ya", "Tidak", gender: "Perempuan", hasSpecific: "Ya"),
+            Lector(4, "NormalLector", "Ya", "Tidak", gender: "Perempuan", hasSpecific: "Ya"),
+            Lector(5, "LowLector", "Ya", "Tidak", gender: "Perempuan", hasSpecific: "Ya")
+        };
+
+        for (int i = 1; i <= 12; i++)
+        {
+            lectorRows.Add(Lector(5 + i, $"Pool{i:D2}", "Ya", "Tidak", gender: i % 2 == 0 ? "Laki-laki" : "Perempuan"));
+        }
+
+        // Test 1: high vs medium vs normal vs low on 2027-01-07 05:30 -> high MUST win across all seeds
+        var batchHighVsOthers = new ScheduleInputBatch
+        {
+            HasGeneralAvailabilityColumns = false,
+            HasSpecificRequestFlagColumn = true,
+            LectorRows = lectorRows,
+            RequestRows =
+            [
+                Request(2, "LowLector", "include", priority: "low", massType: "harian", timePeriod: "pagi", time: "05:30", specificDate: "2027-01-07"),
+                Request(3, "NormalLector", "include", priority: "normal", massType: "harian", timePeriod: "pagi", time: "05:30", specificDate: "2027-01-07"),
+                Request(4, "MediumLector", "include", priority: "medium", massType: "harian", timePeriod: "pagi", time: "05:30", specificDate: "2027-01-07"),
+                Request(5, "HighLector", "include", priority: "high", massType: "harian", timePeriod: "pagi", time: "05:30", specificDate: "2027-01-07")
+            ]
+        };
+
+        for (int seed = 100; seed < 110; seed++)
+        {
+            ScheduleGenerationResult result = _generator.Generate(
+                batchHighVsOthers,
+                ScheduleCycleConfig.ForCalendarMonth(2027, 1, randomSeed: seed));
+
+            Assert.True(result.IsValid);
+            DailyScheduleAssignment slot = result.DailyAssignments.Single(a =>
+                a.Slot.Date == new DateOnly(2027, 1, 7) && a.Slot.Time == "05:30");
+            Assert.Equal("HighLector", slot.LectorName);
+
+            RequestFulfillmentReport highReport = result.RequestFulfillments.Single(r => r.LectorName == "HighLector");
+            Assert.Equal(RequestFulfillmentStatus.Fulfilled, highReport.Status);
+            Assert.Equal("high", highReport.PriorityLabel);
+
+            RequestFulfillmentReport mediumReport = result.RequestFulfillments.Single(r => r.LectorName == "MediumLector");
+            Assert.False(mediumReport.IsFulfilled);
+            Assert.Equal("medium", mediumReport.PriorityLabel);
+            Assert.True(
+                mediumReport.Status is RequestFulfillmentStatus.NotSelectedDueToOptimization or RequestFulfillmentStatus.NotFulfilledSchedulingConstraint);
+        }
+
+        // Test 2: medium vs low on 2027-01-07 05:30 -> medium MUST win across all seeds
+        var batchMediumVsLow = new ScheduleInputBatch
+        {
+            HasGeneralAvailabilityColumns = false,
+            HasSpecificRequestFlagColumn = true,
+            LectorRows = lectorRows,
+            RequestRows =
+            [
+                Request(2, "LowLector", "include", priority: "low", massType: "harian", timePeriod: "pagi", time: "05:30", specificDate: "2027-01-07"),
+                Request(3, "MediumLector", "include", priority: "medium", massType: "harian", timePeriod: "pagi", time: "05:30", specificDate: "2027-01-07")
+            ]
+        };
+
+        for (int seed = 200; seed < 210; seed++)
+        {
+            ScheduleGenerationResult result = _generator.Generate(
+                batchMediumVsLow,
+                ScheduleCycleConfig.ForCalendarMonth(2027, 1, randomSeed: seed));
+
+            Assert.True(result.IsValid);
+            DailyScheduleAssignment slot = result.DailyAssignments.Single(a =>
+                a.Slot.Date == new DateOnly(2027, 1, 7) && a.Slot.Time == "05:30");
+            Assert.Equal("MediumLector", slot.LectorName);
+        }
+    }
+
+    [Fact]
+    public void HighPriorityInclude_HardEligibilityRestrictions_NeverOverridden_AndReportedAsHardEligibility()
+    {
+        var batch = new ScheduleInputBatch
+        {
+            HasGeneralAvailabilityColumns = false,
+            HasSpecificRequestFlagColumn = true,
+            LectorRows =
+            [
+                Lector(2, "UnexcusedLuci", "Tidak", "Tidak", gender: "Perempuan", hasSpecific: "Ya"),
+                Lector(3, "OnLeaveLuci", "Ya", "Tidak", gender: "Perempuan", sedangCuti: "Ya", hasSpecific: "Ya"),
+                Lector(4, "ExcusedWeeklyLuci", "Tidak", "Ya", gender: "Perempuan", hasSpecific: "Ya"),
+                Lector(5, "EligibleA", "Ya", "Tidak", gender: "Perempuan"),
+                Lector(6, "EligibleB", "Ya", "Tidak", gender: "Laki-laki"),
+                Lector(7, "EligibleC", "Ya", "Tidak", gender: "Perempuan"),
+                Lector(8, "EligibleD", "Ya", "Tidak", gender: "Laki-laki")
+            ],
+            RequestRows =
+            [
+                Request(2, "UnexcusedLuci", "include", priority: "high", massType: "harian", timePeriod: "pagi", time: "05:30", specificDate: "2027-01-07"),
+                Request(3, "OnLeaveLuci", "include", priority: "high", massType: "harian", timePeriod: "pagi", time: "06:00", specificDate: "2027-01-07"),
+                Request(4, "ExcusedWeeklyLuci", "include", priority: "high", massType: "mingguan", timePeriod: "pagi", time: "07:00", specificDate: "2027-01-10")
+            ]
+        };
+
+        ScheduleGenerationResult result = _generator.Generate(
+            batch,
+            ScheduleCycleConfig.ForCalendarMonth(2027, 1, randomSeed: 42));
+
+        Assert.True(result.IsValid);
+        Assert.Equal(0, result.LectorSummaries.Single(s => s.LectorName == "UnexcusedLuci").TotalDuties);
+        Assert.Equal(0, result.LectorSummaries.Single(s => s.LectorName == "OnLeaveLuci").TotalDuties);
+        Assert.Equal(0, result.LectorSummaries.Single(s => s.LectorName == "ExcusedWeeklyLuci").WeeklyDuties);
+
+        RequestFulfillmentReport unexcusedRep = result.RequestFulfillments.Single(r => r.LectorName == "UnexcusedLuci");
+        Assert.Equal(RequestFulfillmentStatus.NotFulfilledHardEligibility, unexcusedRep.Status);
+        Assert.Contains("Unexcused", unexcusedRep.Reason, StringComparison.OrdinalIgnoreCase);
+
+        RequestFulfillmentReport onLeaveRep = result.RequestFulfillments.Single(r => r.LectorName == "OnLeaveLuci");
+        Assert.Equal(RequestFulfillmentStatus.NotFulfilledHardEligibility, onLeaveRep.Status);
+        Assert.Contains("sedang_cuti", onLeaveRep.Reason, StringComparison.OrdinalIgnoreCase);
+
+        RequestFulfillmentReport excusedWeeklyRep = result.RequestFulfillments.Single(r => r.LectorName == "ExcusedWeeklyLuci");
+        Assert.Equal(RequestFulfillmentStatus.NotFulfilledHardEligibility, excusedWeeklyRep.Status);
+        Assert.Contains("max_mingguan = 0", excusedWeeklyRep.Reason, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void HighPriorityInclude_HardSchedulingConstraints_NeverOverridden_AndReportedAsSchedulingConstraint()
+    {
+        var batch = new ScheduleInputBatch
+        {
+            HasGeneralAvailabilityColumns = true,
+            HasSpecificRequestFlagColumn = true,
+            LectorRows =
+            [
+                // General availability mismatch: only Harian Sore, requests Harian Pagi 05:30
+                Lector(2, "SoreOnly", "Ya", "Tidak", gender: "Perempuan", harianSore: "Ya", mingguanKapanSaja: "Ya", hasSpecific: "Ya"),
+                // Hard exclude overrides high include on same date
+                Lector(3, "ExcludedSameDay", "Ya", "Tidak", gender: "Perempuan", harianKapanSaja: "Ya", mingguanKapanSaja: "Ya", hasSpecific: "Ya"),
+                // Consecutive-day Daily requests (2027-01-06 and 2027-01-07)
+                Lector(4, "ConsecutiveDaily", "Ya", "Tidak", gender: "Perempuan", harianKapanSaja: "Ya", mingguanKapanSaja: "Ya", hasSpecific: "Ya"),
+                // Same-weekend Weekly requests (2027-01-09 Sat and 2027-01-10 Sun)
+                Lector(5, "SameWeekendWeekly", "Ya", "Tidak", gender: "Perempuan", harianKapanSaja: "Ya", mingguanKapanSaja: "Ya", hasSpecific: "Ya"),
+                // Out-of-cycle date (2027-02-07 in Jan 2027 cycle)
+                Lector(6, "OutOfCycle", "Ya", "Tidak", gender: "Perempuan", harianKapanSaja: "Ya", mingguanKapanSaja: "Ya", hasSpecific: "Ya"),
+                Lector(7, "Helper01", "Ya", "Tidak", gender: "Laki-laki", harianKapanSaja: "Ya", mingguanKapanSaja: "Ya"),
+                Lector(8, "Helper02", "Ya", "Tidak", gender: "Perempuan", harianKapanSaja: "Ya", mingguanKapanSaja: "Ya"),
+                Lector(9, "Helper03", "Ya", "Tidak", gender: "Laki-laki", harianKapanSaja: "Ya", mingguanKapanSaja: "Ya"),
+                Lector(10, "Helper04", "Ya", "Tidak", gender: "Perempuan", harianKapanSaja: "Ya", mingguanKapanSaja: "Ya"),
+                Lector(11, "Helper05", "Ya", "Tidak", gender: "Perempuan", harianKapanSaja: "Ya", mingguanKapanSaja: "Ya"),
+                Lector(12, "Helper06", "Ya", "Tidak", gender: "Perempuan", harianKapanSaja: "Ya", mingguanKapanSaja: "Ya")
+            ],
+            RequestRows =
+            [
+                Request(2, "SoreOnly", "include", priority: "high", massType: "harian", timePeriod: "pagi", time: "05:30", specificDate: "2027-01-07"),
+                Request(3, "ExcludedSameDay", "exclude", massType: "harian", specificDate: "2027-01-07"),
+                Request(4, "ExcludedSameDay", "include", priority: "high", massType: "harian", timePeriod: "pagi", time: "06:00", specificDate: "2027-01-07"),
+                Request(5, "ConsecutiveDaily", "include", priority: "high", massType: "harian", time: "05:30", specificDate: "2027-01-06"),
+                Request(6, "ConsecutiveDaily", "include", priority: "high", massType: "harian", time: "05:30", specificDate: "2027-01-07"),
+                Request(7, "SameWeekendWeekly", "include", priority: "high", massType: "mingguan", time: "16:30", specificDate: "2027-01-09"),
+                Request(8, "SameWeekendWeekly", "include", priority: "high", massType: "mingguan", time: "07:00", specificDate: "2027-01-10"),
+                Request(9, "OutOfCycle", "include", priority: "high", massType: "harian", time: "05:30", specificDate: "2027-02-07")
+            ]
+        };
+
+        ScheduleGenerationResult result = _generator.Generate(
+            batch,
+            ScheduleCycleConfig.ForCalendarMonth(2027, 1, randomSeed: 77));
+
+        Assert.True(result.IsValid);
+
+        // 1. General Availability never overridden
+        Assert.DoesNotContain(result.DailyAssignments, a => a.LectorName == "SoreOnly" && a.Slot.Time == "05:30");
+        RequestFulfillmentReport soreRep = result.RequestFulfillments.Single(r => r.LectorName == "SoreOnly");
+        Assert.Equal(RequestFulfillmentStatus.NotFulfilledSchedulingConstraint, soreRep.Status);
+        Assert.Contains("General Availability", soreRep.Reason, StringComparison.OrdinalIgnoreCase);
+
+        // 2. Hard exclude never overridden
+        Assert.DoesNotContain(result.DailyAssignments, a => a.LectorName == "ExcludedSameDay" && a.Slot.Date == new DateOnly(2027, 1, 7));
+        RequestFulfillmentReport excRep = result.RequestFulfillments.Single(r => r.LectorName == "ExcludedSameDay" && r.Mode == RequestMode.Exclude);
+        Assert.Equal(RequestFulfillmentStatus.Fulfilled, excRep.Status);
+        RequestFulfillmentReport incBlockedRep = result.RequestFulfillments.Single(r => r.LectorName == "ExcludedSameDay" && r.Mode == RequestMode.Include);
+        Assert.Equal(RequestFulfillmentStatus.NotFulfilledSchedulingConstraint, incBlockedRep.Status);
+        Assert.Contains("exclude", incBlockedRep.Reason, StringComparison.OrdinalIgnoreCase);
+
+        // 3. Consecutive-day Daily spacing never overridden (exactly 1 fulfilled, 1 blocked by spacing)
+        List<RequestFulfillmentReport> consecReps = result.RequestFulfillments
+            .Where(r => r.LectorName == "ConsecutiveDaily")
+            .ToList();
+        Assert.Equal(1, consecReps.Count(r => r.IsFulfilled));
+        RequestFulfillmentReport blockedConsec = consecReps.Single(r => !r.IsFulfilled);
+        Assert.Equal(RequestFulfillmentStatus.NotFulfilledSchedulingConstraint, blockedConsec.Status);
+        Assert.Contains("spacing", blockedConsec.Reason, StringComparison.OrdinalIgnoreCase);
+
+        // 4. Weekly max-1/week never overridden (exactly 1 fulfilled, 1 blocked by max-1/week)
+        List<RequestFulfillmentReport> weekendReps = result.RequestFulfillments
+            .Where(r => r.LectorName == "SameWeekendWeekly")
+            .ToList();
+        Assert.Equal(1, weekendReps.Count(r => r.IsFulfilled));
+        RequestFulfillmentReport blockedWeekend = weekendReps.Single(r => !r.IsFulfilled);
+        Assert.Equal(RequestFulfillmentStatus.NotFulfilledSchedulingConstraint, blockedWeekend.Status);
+        Assert.Contains("max-1-per-week", blockedWeekend.Reason, StringComparison.OrdinalIgnoreCase);
+
+        // 5. Out-of-cycle date reported as scheduling constraint (no matching slot)
+        RequestFulfillmentReport outOfCycleRep = result.RequestFulfillments.Single(r => r.LectorName == "OutOfCycle");
+        Assert.Equal(RequestFulfillmentStatus.NotFulfilledSchedulingConstraint, outOfCycleRep.Status);
+        Assert.Equal(0, outOfCycleRep.MatchingSlotCount);
+        Assert.Contains("no Mass slot", outOfCycleRep.Reason, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void HighPriorityInclude_WeeklyGenderPairingRestriction_NeverOverridden_AndReportedAccurately()
+    {
+        // Only 2 Laki-laki attended lectors (0 Perempuan): Laki-laki + Laki-laki is strictly disallowed
+        var batch = new ScheduleInputBatch
+        {
+            HasGeneralAvailabilityColumns = false,
+            HasSpecificRequestFlagColumn = true,
+            LectorRows =
+            [
+                Lector(2, "PriaA", "Ya", "Tidak", gender: "Laki-laki", hasSpecific: "Ya"),
+                Lector(3, "PriaB", "Ya", "Tidak", gender: "Laki-laki", hasSpecific: "Ya")
+            ],
+            RequestRows =
+            [
+                Request(2, "PriaA", "include", priority: "high", massType: "mingguan", time: "07:00", specificDate: "2027-01-10"),
+                Request(3, "PriaB", "include", priority: "high", massType: "mingguan", time: "07:00", specificDate: "2027-01-10")
+            ]
+        };
+
+        ScheduleGenerationResult result = _generator.Generate(
+            batch,
+            ScheduleCycleConfig.ForCalendarMonth(2027, 1, randomSeed: 123));
+
+        Assert.True(result.IsValid);
+        Assert.Equal(0, result.FilledWeeklyPositions);
+
+        Assert.All(result.RequestFulfillments, rep =>
+        {
+            Assert.Equal(RequestFulfillmentStatus.NotFulfilledSchedulingConstraint, rep.Status);
+            Assert.Contains("gender pairing", rep.Reason, StringComparison.OrdinalIgnoreCase);
+        });
     }
 }

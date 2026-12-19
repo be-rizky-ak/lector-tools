@@ -921,6 +921,11 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
                 }
 
                 int totalScoreDelta = movedScoreDelta + getIncludeScore(replacement.LectorId, otherSlot.SlotId);
+                if (totalScoreDelta < 0)
+                {
+                    continue;
+                }
+
                 long candidateCost =
                     (-totalScoreDelta * IncludeScoreWeight) +
                     (FairnessStepWeight * dailyCountByLector[replacement.LectorId]) +
@@ -1477,10 +1482,10 @@ public sealed class DutyScheduleGenerator : IScheduleGenerator
 
                 int includeScore = includeScores.TryGetValue((lector.LectorId, slot.SlotId), out int sc) ? sc : 0;
                 int excusedReserve = maxExcusedIncludeScoreBySlot.TryGetValue(slot.SlotId, out int excScore)
-                    ? Math.Max(0, excScore - includeScore)
+                    ? excScore
                     : 0;
-                long cost = (-includeScore * IncludeScoreWeight)
-                            + (excusedReserve * IncludeScoreWeight)
+                long cost = (-(long)includeScore * IncludeScoreWeight)
+                            + ((long)excusedReserve * IncludeScoreWeight)
                             + rng.Next(MaxTieBreakWeight);
                 AddFlowEdge(graph, lectorNode, firstSlotNode + si, capacity: 1, cost: cost);
             }

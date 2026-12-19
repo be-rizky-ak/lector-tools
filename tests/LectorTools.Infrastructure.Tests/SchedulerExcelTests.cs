@@ -371,7 +371,7 @@ public sealed class SchedulerExcelTests : IDisposable
             // Week start/end (10-11) and priority (12) dropdowns
             Assert.Equal("\"1,2,3,4,5\"", reqWs.Cell(2, 10).GetDataValidation().MinValue);
             Assert.Equal("\"1,2,3,4,5\"", reqWs.Cell(2, 11).GetDataValidation().MinValue);
-            Assert.Equal("\"normal,high\"", reqWs.Cell(2, 12).GetDataValidation().MinValue);
+            Assert.Equal("\"low,normal,medium,high\"", reqWs.Cell(2, 12).GetDataValidation().MinValue);
         }
 
         // Verify raw OOXML inside the .xlsx archive
@@ -1488,6 +1488,95 @@ public sealed class SchedulerExcelTests : IDisposable
                 Assert.True(w.IsFullyFilled);
                 Assert.False(w.Lector1Gender == LectorGender.LakiLaki && w.Lector2Gender == LectorGender.LakiLaki);
             });
+        }
+    }
+
+    [Fact]
+    public async Task ExcelEndToEnd_HighPriorityLuciReproduction_WithExcelDateAndTimeCells_FulfillsAndReportsAccurately()
+    {
+        string templatePath = Path.Combine(_tempDir, "luci_repro_template.xlsx");
+        await _templateGenerator.GenerateTemplateAsync(templatePath);
+
+        using (var wb = new XLWorkbook(templatePath))
+        {
+            IXLWorksheet lectorsWs = wb.Worksheet(ExcelSchedulerTemplateGenerator.LectorsSheetName);
+            IXLWorksheet reqWs = wb.Worksheet(ExcelSchedulerTemplateGenerator.SpecificRequestsSheetName);
+
+            // Row 2: Luci (Excused, max_harian = 1) with high-priority Daily request on 2027-01-07 05:30
+            SetLectorRow(lectorsWs, 2, "Luci", attended: "Tidak", excused: "Ya", gender: "Perempuan", hasSpecific: "Ya");
+            // Row 3: Maura (Attended) competing with medium priority on the exact same slot
+            SetLectorRow(lectorsWs, 3, "Maura", attended: "Ya", excused: "Tidak", gender: "Perempuan", hasSpecific: "Ya");
+            // Row 4: CutiLector (OnLeave) with high priority request -> must NOT be fulfilled
+            SetLectorRow(lectorsWs, 4, "CutiLector", attended: "Ya", excused: "Tidak", gender: "Perempuan", sedangCuti: "Ya", hasSpecific: "Ya");
+
+            for (int i = 1; i <= 12; i++)
+            {
+                SetLectorRow(
+                    lectorsWs,
+                    4 + i,
+                    $"PoolLector{i:D2}",
+                    attended: "Ya",
+                    excused: "Tidak",
+                    gender: i % 2 == 0 ? "Laki-laki" : "Perempuan");
+            }
+
+            // Fill Specific Requests using native Excel TimeSpan (05:30) and DateTime (2027-01-07) cell types
+            // Row 2 (aligned with Luci): include | harian | pagi | 05:30 | 2027-01-07 | high
+            reqWs.Cell(2, 2).Value = "include";
+            reqWs.Cell(2, 3).Value = "harian";
+            reqWs.Cell(2, 5).Value = "pagi";
+            reqWs.Cell(2, 6).Value = new TimeSpan(5, 30, 0);
+            reqWs.Cell(2, 7).Value = new DateTime(2027, 1, 7);
+            reqWs.Cell(2, 12).Value = "high";
+
+            // Row 3 (aligned with Maura): competing medium priority on the exact same slot
+            reqWs.Cell(3, 2).Value = "include";
+            reqWs.Cell(3, 3).Value = "harian";
+            reqWs.Cell(3, 5).Value = "pagi";
+            reqWs.Cell(3, 6).Value = "05:30";
+            reqWs.Cell(3, 7).Value = new DateTime(2027, 1, 7);
+            reqWs.Cell(3, 12).Value = "medium";
+
+            // Row 4 (aligned with CutiLector): high priority while on leave
+            reqWs.Cell(4, 2).Value = "include";
+            reqWs.Cell(4, 3).Value = "harian";
+            reqWs.Cell(4, 5).Value = "pagi";
+            reqWs.Cell(4, 6).Value = new TimeSpan(6, 0, 0);
+            reqWs.Cell(4, 7).Value = new DateTime(2027, 1, 7);
+            reqWs.Cell(4, 12).Value = "high";
+
+            wb.Save();
+        }
+
+        ScheduleInputBatch batch = await _inputReader.ReadAsync(templatePath);
+        Assert.Empty(batch.HeaderErrors);
+        Assert.Empty(batch.MissingRequiredHeaders);
+
+        for (int seed = 1; seed <= 10; seed++)
+        {
+            ScheduleGenerationResult result = _scheduleGenerator.Generate(
+                batch,
+                ScheduleCycleConfig.ForCalendarMonth(2027, 1, randomSeed: seed));
+
+            Assert.True(result.IsValid, string.Join("; ", result.ValidationErrors.Select(e => e.FormattedMessage)));
+
+            DailyScheduleAssignment jan7Slot = result.DailyAssignments.Single(a =>
+                a.Slot.Date == new DateOnly(2027, 1, 7) && a.Slot.Time == "05:30");
+            Assert.Equal("Luci", jan7Slot.LectorName);
+
+            RequestFulfillmentReport luciReport = result.RequestFulfillments.Single(r => r.LectorName == "Luci");
+            Assert.Equal(RequestFulfillmentStatus.Fulfilled, luciReport.Status);
+            Assert.Equal("high", luciReport.PriorityLabel);
+            Assert.Equal(new DateOnly(2027, 1, 7), luciReport.RequestedDate);
+            Assert.Equal("05:30", luciReport.RequestedTime);
+
+            RequestFulfillmentReport mauraReport = result.RequestFulfillments.Single(r => r.LectorName == "Maura");
+            Assert.False(mauraReport.IsFulfilled);
+            Assert.Equal("medium", mauraReport.PriorityLabel);
+
+            RequestFulfillmentReport cutiReport = result.RequestFulfillments.Single(r => r.LectorName == "CutiLector");
+            Assert.Equal(RequestFulfillmentStatus.NotFulfilledHardEligibility, cutiReport.Status);
+            Assert.Equal(0, result.LectorSummaries.Single(s => s.LectorName == "CutiLector").TotalDuties);
         }
     }
 
