@@ -109,18 +109,27 @@ public sealed class ScheduleCycleConfig
     /// </summary>
     public int WeekCount { get; init; } = 4;
 
-    public static ScheduleCycleConfig ForCalendarMonth(int year, int month) => new()
+    /// <summary>
+    /// Optional seed for controlled randomization of equivalent candidate/slot tie-breaking.
+    /// When null (default), a fresh non-fixed seed is generated for each schedule run.
+    /// When specified, the same input, cycle configuration, and seed produce an identical schedule.
+    /// </summary>
+    public int? RandomSeed { get; init; }
+
+    public static ScheduleCycleConfig ForCalendarMonth(int year, int month, int? randomSeed = null) => new()
     {
         Mode = ScheduleCycleMode.CalendarMonth,
         Year = year,
-        Month = month
+        Month = month,
+        RandomSeed = randomSeed
     };
 
-    public static ScheduleCycleConfig ForWeeks(DateOnly startDate, int weekCount) => new()
+    public static ScheduleCycleConfig ForWeeks(DateOnly startDate, int weekCount, int? randomSeed = null) => new()
     {
         Mode = ScheduleCycleMode.StartDateAndWeeks,
         StartDate = startDate,
-        WeekCount = weekCount
+        WeekCount = weekCount,
+        RandomSeed = randomSeed
     };
 }
 
@@ -677,6 +686,10 @@ public sealed class ScheduleGenerationResult
 {
     public string? SourceFilePath { get; init; }
     public required ScheduleCycleConfig CycleConfig { get; init; }
+    /// <summary>
+    /// The resolved random seed used for controlled randomization during this schedule generation run.
+    /// </summary>
+    public int RandomSeed { get; init; }
     public DateOnly CycleStartDate { get; init; }
     public DateOnly CycleEndDate { get; init; }
     public IReadOnlyList<ScheduleValidationError> ValidationErrors { get; init; } = [];
