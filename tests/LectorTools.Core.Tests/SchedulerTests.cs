@@ -2394,11 +2394,13 @@ public sealed class SchedulerTests
                 Request(3, "DetLektor02", "exclude", massType: "harian", dayOfWeek: "Senin")
             ]
         };
-        ScheduleCycleConfig config = ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 4);
+        ScheduleCycleConfig config = ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 4, randomSeed: 20260601);
 
         ScheduleGenerationResult run1 = _generator.Generate(batch, config);
         ScheduleGenerationResult run2 = _generator.Generate(batch, config);
 
+        Assert.Equal(20260601, run1.RandomSeed);
+        Assert.Equal(20260601, run2.RandomSeed);
         Assert.Equal(
             run1.DailyAssignments.Select(a => (a.Slot.SlotId, a.LectorId)),
             run2.DailyAssignments.Select(a => (a.Slot.SlotId, a.LectorId)));
@@ -3088,5 +3090,264 @@ public sealed class SchedulerTests
         Assert.Equal(17, result.FilledDailySlots);
         Assert.All(result.DailyAssignments, a => Assert.False(string.IsNullOrWhiteSpace(a.LectorName)));
         Assert.True(result.WorkloadMetrics.DailySpread <= 1);
+    }
+
+    // =========================================================================
+    // Controlled Randomization, Seed Reproducibility & Multi-Seed Variety
+    // =========================================================================
+
+    [Fact]
+    public void Randomization_DifferentSeeds_ProduceVariedDailyAndWeeklySchedules_WhilePreservingAllHardAndSoftConstraints()
+    {
+        var lectors = new List<RawLectorInputRow>();
+        int row = 2;
+        for (int i = 1; i <= 8; i++)
+        {
+            lectors.Add(Lector(row++, $"Pria{i:D2}", "Ya", "Tidak", gender: "Laki-laki"));
+        }
+        for (int i = 1; i <= 10; i++)
+        {
+            lectors.Add(Lector(row++, $"Wanita{i:D2}", "Ya", "Tidak", gender: "Perempuan"));
+        }
+
+        // Add constrained/ineligible profiles to verify hard rules are never bypassed across seeds
+        lectors.Add(Lector(row++, "IzinOnly", "Tidak", "Ya", gender: "Perempuan"));
+        lectors.Add(new RawLectorInputRow
+        {
+            SourceRowNumber = row++,
+            Name = "CutiLektor",
+            Gender = "Perempuan",
+            AttendedMonthlyMeeting = "Ya",
+            ExcusedMonthlyMeeting = "Tidak",
+            SedangCuti = "Ya"
+        });
+        lectors.Add(Lector(row++, "AbsenLektor", "Tidak", "Tidak", gender: "Laki-laki"));
+
+        var batch = new ScheduleInputBatch
+        {
+            HasGeneralAvailabilityColumns = true,
+            LectorRows = lectors,
+            RequestRows =
+            [
+                Request(2, "Pria01", "exclude", massType: "harian", dayOfWeek: "Senin"),
+                Request(3, "Wanita01", "exclude", massType: "mingguan", dayOfWeek: "Sabtu"),
+                Request(4, "Wanita02", "include", priority: "5", massType: "mingguan", dayOfWeek: "Minggu", time: "07:00", weekStart: "1", weekEnd: "1")
+            ]
+        };
+
+        int[] seeds = [101, 202, 303, 404, 505];
+        var dailySignatures = new HashSet<string>(StringComparer.Ordinal);
+        var weeklySlotSignatures = new HashSet<string>(StringComparer.Ordinal);
+        var weeklyCoupleSets = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (int seed in seeds)
+        {
+            ScheduleGenerationResult result = _generator.Generate(
+                batch,
+                ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 4, randomSeed: seed));
+
+            Assert.True(result.IsValid);
+            Assert.Equal(seed, result.RandomSeed);
+
+            // Zero unnecessary unfilled slots
+            Assert.Equal(result.DailyAssignments.Count, result.FilledDailySlots);
+            Assert.Equal(result.TotalWeeklyPositions, result.FilledWeeklyPositions);
+
+            // Hard exclusions: OnLeave, Unexcused, Excused caps, Specific excludes
+            Assert.DoesNotContain(result.DailyAssignments, a => a.LectorName is "CutiLektor" or "AbsenLektor");
+            Assert.DoesNotContain(result.WeeklyAssignments, w =>
+                w.Lector1Name is "CutiLektor" or "AbsenLektor" or "IzinOnly" ||
+                w.Lector2Name is "CutiLektor" or "AbsenLektor" or "IzinOnly");
+            Assert.True(result.DailyAssignments.Count(a => a.LectorName == "IzinOnly") <= 1);
+            Assert.DoesNotContain(result.DailyAssignments, a => a.LectorName == "Pria01" && a.Slot.DayOfWeek == DayOfWeek.Monday);
+            Assert.DoesNotContain(result.WeeklyAssignments, w =>
+                w.Slot.DayOfWeek == DayOfWeek.Saturday && (w.Lector1Name == "Wanita01" || w.Lector2Name == "Wanita01"));
+
+            // High-priority include honored regardless of seed
+            WeeklyScheduleAssignment wk1Sun07 = result.WeeklyAssignments.Single(w =>
+                w.Slot.Week == 1 && w.Slot.DayOfWeek == DayOfWeek.Sunday && w.Slot.Time == "07:00");
+            Assert.True(wk1Sun07.Lector1Name == "Wanita02" || wk1Sun07.Lector2Name == "Wanita02");
+
+            // Hard Daily Mass spacing (|d1 - d2| >= 2)
+            foreach (IGrouping<int?, DailyScheduleAssignment> group in result.DailyAssignments.GroupBy(a => a.LectorId))
+            {
+                List<DateOnly> dates = group.Select(a => a.Slot.Date).OrderBy(d => d).ToList();
+                for (int i = 1; i < dates.Count; i++)
+                {
+                    Assert.True(dates[i].DayNumber - dates[i - 1].DayNumber >= 2);
+                }
+            }
+
+            // Hard Weekly Mass rules: 2 distinct lectors, zero Laki-laki + Laki-laki, max 1 per weekend
+            foreach (WeeklyScheduleAssignment w in result.WeeklyAssignments)
+            {
+                Assert.True(w.IsFullyFilled);
+                Assert.NotEqual(w.Lector1Id, w.Lector2Id);
+                Assert.False(w.Lector1Gender == LectorGender.LakiLaki && w.Lector2Gender == LectorGender.LakiLaki);
+                Assert.True(w.Lector1Gender == LectorGender.Perempuan || w.Lector2Gender == LectorGender.Perempuan);
+            }
+
+            foreach (IGrouping<DateOnly, WeeklyScheduleAssignment> weekend in result.WeeklyAssignments.GroupBy(w => w.Slot.DayOfWeek == DayOfWeek.Saturday ? w.Slot.Date.AddDays(1) : w.Slot.Date))
+            {
+                List<int> assignedIds = weekend.SelectMany(w => new[] { w.Lector1Id!.Value, w.Lector2Id!.Value }).ToList();
+                Assert.Equal(assignedIds.Count, assignedIds.Distinct().Count());
+            }
+
+            // Minimum quotas and fair workload spread
+            Assert.All(
+                result.LectorSummaries.Where(s => s.Eligibility == LectorAttendanceEligibility.Attended),
+                s => Assert.True(s.MeetsMinimumQuotas));
+            Assert.True(result.WorkloadMetrics.DailySpread <= 1);
+            Assert.True(result.WorkloadMetrics.WeeklySpread <= 1);
+
+            dailySignatures.Add(string.Join(",", result.DailyAssignments.Select(a => $"{a.Slot.SlotId}:{a.LectorId}")));
+            weeklySlotSignatures.Add(string.Join(",", result.WeeklyAssignments.Select(w => $"{w.Slot.SlotId}:{w.Lector1Id}+{w.Lector2Id}")));
+            weeklyCoupleSets.Add(string.Join(",", result.WeeklyAssignments
+                .Select(w => $"{Math.Min(w.Lector1Id!.Value, w.Lector2Id!.Value)}+{Math.Max(w.Lector1Id!.Value, w.Lector2Id!.Value)}")
+                .OrderBy(p => p, StringComparer.Ordinal)));
+        }
+
+        // Different seeds must produce genuinely varied Daily sequences, Weekly slot assignments, and Weekly couples
+        Assert.True(dailySignatures.Count >= 4, $"Expected varied Daily schedules across 5 seeds, got {dailySignatures.Count} distinct.");
+        Assert.True(weeklySlotSignatures.Count >= 4, $"Expected varied Weekly slot assignments across 5 seeds, got {weeklySlotSignatures.Count} distinct.");
+        Assert.True(weeklyCoupleSets.Count >= 4, $"Expected varied Weekly Mass couples across 5 seeds, got {weeklyCoupleSets.Count} distinct.");
+    }
+
+    [Fact]
+    public void Randomization_DefaultNullSeed_GeneratesNonFixedSeedAndValidSchedule()
+    {
+        List<RawLectorInputRow> lectors = Enumerable.Range(1, 14)
+            .Select(i => Lector(i + 1, $"AutoSeed{i:D2}", "Ya", "Tidak", gender: i % 2 == 0 ? "Laki-laki" : "Perempuan"))
+            .ToList();
+        var batch = new ScheduleInputBatch { HasGeneralAvailabilityColumns = true, LectorRows = lectors };
+        ScheduleCycleConfig config = ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 2);
+        Assert.Null(config.RandomSeed);
+
+        var observedSeeds = new HashSet<int>();
+        for (int run = 0; run < 6; run++)
+        {
+            ScheduleGenerationResult result = _generator.Generate(batch, config);
+            Assert.True(result.IsValid);
+            Assert.True(result.RandomSeed >= 0);
+            Assert.Equal(result.DailyAssignments.Count, result.FilledDailySlots);
+            Assert.Equal(result.TotalWeeklyPositions, result.FilledWeeklyPositions);
+            observedSeeds.Add(result.RandomSeed);
+        }
+
+        Assert.True(observedSeeds.Count >= 2, "Default null RandomSeed should generate non-fixed seeds across consecutive runs.");
+    }
+
+    [Fact]
+    public void Randomization_HigherPriorityIncludeRequest_AlwaysWinsRegardlessOfSeed()
+    {
+        List<RawLectorInputRow> lectors = Enumerable.Range(1, 14)
+            .Select(i => Lector(i + 1, $"PrefLektor{i:D2}", "Ya", "Tidak", gender: i % 2 == 0 ? "Laki-laki" : "Perempuan"))
+            .ToList();
+
+        var batch = new ScheduleInputBatch
+        {
+            HasGeneralAvailabilityColumns = true,
+            LectorRows = lectors,
+            RequestRows =
+            [
+                // Two females competing for the exact same Daily slot: priority 5 must ALWAYS beat priority 1 across all seeds
+                Request(2, "PrefLektor01", "include", priority: "1", massType: "harian", specificDate: "2026-06-01", time: "05:30"),
+                Request(3, "PrefLektor03", "include", priority: "5", massType: "harian", specificDate: "2026-06-01", time: "05:30"),
+                // Two males competing for the exact same Weekly slot (at most 1 Laki-laki per slot): priority 5 must ALWAYS beat priority 1
+                Request(4, "PrefLektor02", "include", priority: "1", massType: "mingguan", specificDate: "2026-06-07", time: "07:00"),
+                Request(5, "PrefLektor04", "include", priority: "5", massType: "mingguan", specificDate: "2026-06-07", time: "07:00")
+            ]
+        };
+
+        for (int seed = 1; seed <= 10; seed++)
+        {
+            ScheduleGenerationResult result = _generator.Generate(
+                batch,
+                ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 1, randomSeed: seed));
+
+            Assert.True(result.IsValid);
+
+            DailyScheduleAssignment mon0530 = result.DailyAssignments.Single(a =>
+                a.Slot.Date == new DateOnly(2026, 6, 1) && a.Slot.Time == "05:30");
+            Assert.Equal("PrefLektor03", mon0530.LectorName);
+
+            WeeklyScheduleAssignment sun0700 = result.WeeklyAssignments.Single(w =>
+                w.Slot.Date == new DateOnly(2026, 6, 7) && w.Slot.Time == "07:00");
+            Assert.True(sun0700.Lector1Name == "PrefLektor04" || sun0700.Lector2Name == "PrefLektor04");
+            Assert.False(sun0700.Lector1Name == "PrefLektor02" || sun0700.Lector2Name == "PrefLektor02");
+        }
+    }
+
+    [Fact]
+    public void Randomization_SingleFeasibleSolution_ProducesExactValidSolutionAcrossAllSeeds()
+    {
+        // Only 2 attended lectors (1 Laki-laki + 1 Perempuan), both excluded from all Weekly slots EXCEPT Sunday 07:00,
+        // and only 1 lector available for Monday 05:30 while excluded from other days.
+        var batch = new ScheduleInputBatch
+        {
+            HasGeneralAvailabilityColumns = true,
+            LectorRows =
+            [
+                Lector(2, "SoloPria", "Ya", "Tidak", gender: "Laki-laki"),
+                Lector(3, "SoloWanita", "Ya", "Tidak", gender: "Perempuan")
+            ],
+            RequestRows =
+            [
+                Request(2, "SoloPria", "exclude", massType: "mingguan", dayOfWeek: "Sabtu"),
+                Request(3, "SoloPria", "exclude", massType: "mingguan", time: "09:00"),
+                Request(4, "SoloPria", "exclude", massType: "mingguan", time: "16:30"),
+                Request(5, "SoloPria", "exclude", massType: "mingguan", time: "18:30"),
+                Request(6, "SoloWanita", "exclude", massType: "mingguan", dayOfWeek: "Sabtu"),
+                Request(7, "SoloWanita", "exclude", massType: "mingguan", time: "09:00"),
+                Request(8, "SoloWanita", "exclude", massType: "mingguan", time: "16:30"),
+                Request(9, "SoloWanita", "exclude", massType: "mingguan", time: "18:30")
+            ]
+        };
+
+        for (int seed = 10; seed < 20; seed++)
+        {
+            ScheduleGenerationResult result = _generator.Generate(
+                batch,
+                ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 1, randomSeed: seed));
+
+            Assert.True(result.IsValid);
+            WeeklyScheduleAssignment sun07 = result.WeeklyAssignments.Single(w =>
+                w.Slot.DayOfWeek == DayOfWeek.Sunday && w.Slot.Time == "07:00");
+            Assert.True(sun07.IsFullyFilled);
+            Assert.Equal("SoloPria", sun07.Lector1Name);
+            Assert.Equal("SoloWanita", sun07.Lector2Name);
+            Assert.Equal(2, result.FilledWeeklyPositions);
+        }
+    }
+
+    [Fact]
+    public void Randomization_TightDailySpacingCapacity_NeverCausesUnnecessaryUnfilledSlotsAcross30Seeds()
+    {
+        var batch = new ScheduleInputBatch
+        {
+            LectorRows =
+            [
+                Lector(2, "Tight1", "Ya", "Tidak", gender: "Laki-laki"),
+                Lector(3, "Tight2", "Ya", "Tidak", gender: "Perempuan"),
+                Lector(4, "Tight3", "Ya", "Tidak", gender: "Laki-laki"),
+                Lector(5, "Tight4", "Ya", "Tidak", gender: "Perempuan")
+            ]
+        };
+
+        for (int seed = 1; seed <= 30; seed++)
+        {
+            ScheduleGenerationResult result = _generator.Generate(
+                batch,
+                ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 1, randomSeed: seed));
+
+            Assert.True(result.IsValid);
+            string diag = $"Seed={seed}, Filled={result.FilledDailySlots}, Assignments=" +
+                string.Join(" | ", result.DailyAssignments
+                    .Where(a => a.IsFilled)
+                    .GroupBy(a => a.LectorName)
+                    .Select(g => $"{g.Key}:[{string.Join(",", g.Select(x => x.Slot.DayNameIndonesian))}]"));
+            Assert.True(result.FilledDailySlots == 12, diag);
+            Assert.Equal(4, result.FilledWeeklyPositions);
+        }
     }
 }

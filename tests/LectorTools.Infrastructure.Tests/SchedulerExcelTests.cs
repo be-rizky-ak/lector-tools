@@ -1422,6 +1422,75 @@ public sealed class SchedulerExcelTests : IDisposable
         Assert.Contains(invalidValidation.Errors, e => e.SourceRowNumber == 3 && e.FieldName == "gender");
     }
 
+    [Fact]
+    public async Task ExcelRoundTrip_ControlledRandomization_SeedReproducibilityAndMultiSeedVariety()
+    {
+        string templatePath = Path.Combine(_tempDir, "RandomSeed_Input.xlsx");
+        await _templateGenerator.GenerateTemplateAsync(templatePath);
+
+        using (var wb = new XLWorkbook(templatePath))
+        {
+            IXLWorksheet lectorsWs = wb.Worksheet(ExcelSchedulerTemplateGenerator.LectorsSheetName);
+            int row = 2;
+            for (int i = 1; i <= 7; i++)
+            {
+                SetLectorRow(lectorsWs, row++, $"Pria{i:D2}", "Ya", "Tidak", gender: "Laki-laki");
+            }
+            for (int i = 1; i <= 9; i++)
+            {
+                SetLectorRow(lectorsWs, row++, $"Wanita{i:D2}", "Ya", "Tidak", gender: "Perempuan");
+            }
+
+            wb.Save();
+        }
+
+        ScheduleInputBatch batch = await _inputReader.ReadAsync(templatePath);
+
+        // Same seed -> 100% identical schedule
+        ScheduleGenerationResult seedA1 = _scheduleGenerator.Generate(
+            batch, ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 2, randomSeed: 4242));
+        ScheduleGenerationResult seedA2 = _scheduleGenerator.Generate(
+            batch, ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 2, randomSeed: 4242));
+        // Different seed -> varied valid schedule
+        ScheduleGenerationResult seedB = _scheduleGenerator.Generate(
+            batch, ScheduleCycleConfig.ForWeeks(new DateOnly(2026, 6, 1), weekCount: 2, randomSeed: 9898));
+
+        Assert.True(seedA1.IsValid);
+        Assert.True(seedA2.IsValid);
+        Assert.True(seedB.IsValid);
+        Assert.Equal(4242, seedA1.RandomSeed);
+        Assert.Equal(4242, seedA2.RandomSeed);
+        Assert.Equal(9898, seedB.RandomSeed);
+
+        Assert.Equal(
+            seedA1.DailyAssignments.Select(a => (a.Slot.SlotId, a.LectorId)),
+            seedA2.DailyAssignments.Select(a => (a.Slot.SlotId, a.LectorId)));
+        Assert.Equal(
+            seedA1.WeeklyAssignments.Select(w => (w.Slot.SlotId, w.Lector1Id, w.Lector2Id)),
+            seedA2.WeeklyAssignments.Select(w => (w.Slot.SlotId, w.Lector1Id, w.Lector2Id)));
+
+        Assert.NotEqual(
+            seedA1.DailyAssignments.Select(a => (a.Slot.SlotId, a.LectorId)),
+            seedB.DailyAssignments.Select(a => (a.Slot.SlotId, a.LectorId)));
+        Assert.NotEqual(
+            seedA1.WeeklyAssignments.Select(w => (w.Slot.SlotId, w.Lector1Id, w.Lector2Id)),
+            seedB.WeeklyAssignments.Select(w => (w.Slot.SlotId, w.Lector1Id, w.Lector2Id)));
+
+        // Both seeds preserve hard gender pairing (zero Laki-laki + Laki-laki, zero partial) & workload spread <= 1
+        foreach (ScheduleGenerationResult res in new[] { seedA1, seedB })
+        {
+            Assert.Equal(res.DailyAssignments.Count, res.FilledDailySlots);
+            Assert.Equal(res.TotalWeeklyPositions, res.FilledWeeklyPositions);
+            Assert.True(res.WorkloadMetrics.DailySpread <= 1);
+            Assert.True(res.WorkloadMetrics.WeeklySpread <= 1);
+            Assert.All(res.WeeklyAssignments, w =>
+            {
+                Assert.True(w.IsFullyFilled);
+                Assert.False(w.Lector1Gender == LectorGender.LakiLaki && w.Lector2Gender == LectorGender.LakiLaki);
+            });
+        }
+    }
+
     private static void SetLectorRow(
         IXLWorksheet ws,
         int row,
